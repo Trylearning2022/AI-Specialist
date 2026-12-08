@@ -28,7 +28,7 @@ def precedents(user: UserCtx, query: str, k: int = 3, loai: str | list[str] | No
     """Văn bản đã ban hành gần nhất với truy vấn (mỗi văn bản tối đa 1 đoạn). Lỗi tìm kiếm → danh sách rỗng."""
     if not query.strip():
         return []
-    filters: dict = {"nhom": NHOM_DI}
+    filters: dict = {"nhom": NHOM_DI, "bo_ban_nhap": True}  # bản nháp, bản trung gian không làm tiền lệ
     if loai:
         filters["loai"] = loai
     try:

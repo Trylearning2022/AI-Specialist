@@ -163,6 +163,8 @@ class Settings(BaseSettings):
     agent_part_tokens: int = 3000
     # Số tiêu chí tối đa áp dụng trong một lượt phân tích (giới hạn thời gian chạy trên CPU).
     agent_max_criteria: int = 20
+    # Tóm tắt văn bản (1.5.0): trần số token của bản tóm tắt (thực tế = 500 + 180 × số phần, không vượt trần).
+    summary_max_tokens: int = 2500
     agent_precedents: int = 2          # số văn bản đơn vị đã ban hành (tiền lệ) đưa vào khi soạn, góp ý
     agent_gopy_max_passages: int = 8   # tham gia ý kiến: số đoạn tối đa mỗi khía cạnh gửi mô hình (CPU)
     agent_gopy_def_similarity: float = 0.5  # định nghĩa dự thảo giống định nghĩa luật dưới ngưỡng này → đề nghị thống nhất

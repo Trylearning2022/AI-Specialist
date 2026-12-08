@@ -186,6 +186,10 @@ const SEVL = { cao: 'Mức độ cao', trung_binh: 'Trung bình', thap: 'Thấp'
 
 const tabs = computed(() => {
   const k = t.value?.kind
+  if (k === 'tom_tat') {
+    const n = (a.value.assignments?.length || 0) + (a.value.deadlines?.length || 0)
+    return [{ id: 'kq', label: 'Bản tóm tắt' }, ...(n ? [{ id: 'nhiem-vu', label: 'Nhiệm vụ, thời hạn', n }] : [])]
+  }
   if (k === 'phan_tich') {
     const yes = (a.value.results || []).filter((r) => r.de_cap)
     return [{ id: 'kq', label: 'Báo cáo phân tích' }, { id: 'van-de', label: 'Vấn đề theo tiêu chí', n: yes.length },

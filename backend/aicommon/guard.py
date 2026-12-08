@@ -38,6 +38,19 @@ _LEGIT = re.compile(r"\b(quy\s*định|quy\s*trình|có\s*được\s*phép|cấm
 _STAMP_LINE = re.compile(r"^\s*[\[(]?\s*(TUYỆT MẬT|TỐI MẬT|MẬT)\s*[\])]?\s*$", re.M)
 _STAMP_FIELD = re.compile(r"độ\s*mật\s*[:：]\s*(tuyệt\s*mật|tối\s*mật|mật)\b", re.I)
 _LEVEL = {"mật": 1, "tối mật": 2, "tuyệt mật": 3}
+# Ký hiệu độ mật của đơn vị (1.5.0): chữ "M" ĐỨNG RIÊNG MỘT DÒNG trong khối "Nơi nhận" (góc dưới bên trái) → Mật.
+# Chỉ xét 30 dòng sau dòng "Nơi nhận" cuối cùng để không nhầm với chữ M ở chỗ khác. Tệp .docx (khối Nơi nhận nằm trong
+# bảng) được nhận dạng chính xác hơn ở services/ingest/hanh_chinh.py.
+_NOI_NHAN = re.compile(r"^\W*nơi\s+nhận\b", re.I | re.M)
+_M_LINE = re.compile(r"^[\s\-*+|>]*M[\s.]*$")
+
+
+def noi_nhan_m(text: str) -> bool:
+    found = list(_NOI_NHAN.finditer(text or ""))
+    if not found:
+        return False
+    lines = text[found[-1].end():].splitlines()[1:31]
+    return any(_M_LINE.match(ln) for ln in lines)
 
 
 @dataclass
@@ -71,6 +84,8 @@ def stamp_level(text: str) -> int:
     lv = 0
     for m in [*_STAMP_FIELD.finditer(text), *_STAMP_LINE.finditer(text)]:
         lv = max(lv, _LEVEL.get(re.sub(r"\s+", " ", m.group(1).lower()), 0))
+    if not lv and noi_nhan_m(text):
+        lv = 1
     return lv
 
 

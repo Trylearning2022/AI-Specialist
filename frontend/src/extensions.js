@@ -3,6 +3,8 @@ import { reactive } from 'vue'
 import { auth, has } from './auth'
 
 export const EXTENSIONS = [
+  { id: 'tom-tat', path: '/tac-vu/moi/tom_tat', icon: 'file', name: 'Tóm tắt văn bản', group: 'Tác vụ AI',
+    desc: 'Tóm tắt chuyên sâu theo bố cục của loại văn bản (luật, kế hoạch, báo cáo, công văn…); cuối bản tóm tắt có một đoạn ngắn về nội dung liên quan đến ngành.' },
   { id: 'phan-tich', path: '/tac-vu/moi/phan_tich', icon: 'scan', name: 'Phân tích văn bản', group: 'Tác vụ AI',
     desc: 'Đưa văn bản mới vào: tóm tắt, chỉ ra vấn đề liên quan đến ngành theo bộ tiêu chí, nhiệm vụ – thời hạn, đối chiếu cơ sở tri thức.' },
   { id: 'soan-thao', path: '/tac-vu/moi/soan_thao', icon: 'pen', name: 'Soạn văn bản tham mưu', group: 'Tác vụ AI',
@@ -27,7 +29,7 @@ export const EXTENSIONS = [
     desc: 'Phản hồi người dùng, chất lượng nạp dữ liệu, kỹ năng, bộ tiêu chí, công cụ của tác tử.' },
 ]
 
-const DEFAULT_PINS = ['phan-tich', 'soan-thao', 'tong-hop', 'van-ban']
+const DEFAULT_PINS = ['tom-tat', 'phan-tich', 'soan-thao', 'tong-hop', 'van-ban']
 const key = () => 'pins:' + (auth.user?.username || '')
 
 export const pins = reactive({ ids: [] })

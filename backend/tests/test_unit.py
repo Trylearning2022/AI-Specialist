@@ -213,13 +213,14 @@ def test_monitor_percentiles_and_buckets():
 
 
 def _use_repo_resources(monkeypatch):
-    """Dùng skills/, glossary/ của mã nguồn (không phụ thuộc biến môi trường của bộ chạy thử)."""
+    """Dùng skills/, glossary/, prompts/ của mã nguồn (không phụ thuộc biến môi trường của bộ chạy thử)."""
     import pathlib
 
     from aicommon.config import get_settings
     root = pathlib.Path(__file__).resolve().parents[2]
     monkeypatch.setenv("SKILLS_DIR", str(root / "skills"))
     monkeypatch.setenv("GLOSSARY_FILE", str(root / "glossary" / "thuat-ngu.md"))
+    monkeypatch.setenv("PROMPTS_DIR", str(root / "prompts"))
     get_settings.cache_clear()
     return get_settings
 
@@ -386,3 +387,108 @@ def test_gopy_no_duplicate_findings(monkeypatch):
     finally:
         monkeypatch.undo()
         gs.cache_clear()
+
+
+def test_summary_routing_and_doc_kind(monkeypatch):
+    """1.5.0: "tóm tắt" đơn thuần → tom_tat; kèm phân tích, đánh giá → phan_tich; loại văn bản theo ký hiệu."""
+    gs = _use_repo_resources(monkeypatch)
+    from services.agent.summarize import doc_kind, sector_keywords, type_guide
+    from services.orchestrator.pipelines import is_summary_request
+    assert is_summary_request("Tóm tắt văn bản này giúp tôi")
+    assert is_summary_request("Nêu nội dung chính của kế hoạch")
+    assert not is_summary_request("Tóm tắt và đánh giá tác động tới đơn vị")
+    assert not is_summary_request("Phân tích văn bản này")
+    assert doc_kind({"loai": "bao_cao"}) == "bao_cao"
+    assert doc_kind({"so_hieu": "12/TTr-PKT"}) == "to_trinh"
+    assert doc_kind({"so_hieu": "45/KH-BTM"}) == "ke_hoach"
+    assert doc_kind({"so_hieu": "3/2026/TT-BQP"}) == "thong_tu"
+    assert doc_kind({}) == "khac"
+    assert "Phạm vi điều chỉnh" in type_guide("nghi_dinh") and "Tiến độ" in type_guide("ke_hoach")
+    assert type_guide("khac")
+    kws = sector_keywords()  # từ khóa ngành lấy từ bộ tiêu chí; bỏ từ khóa hành chính chung
+    assert "chứng thư số" in kws and "mật mã cơ yếu" in kws and "chủ trì" not in kws
+    monkeypatch.undo()
+    gs.cache_clear()
+
+
+def make_docx(body: list[str], left: list[str], right: list[str]) -> bytes:
+    """Tệp .docx tối thiểu: các đoạn thân văn bản + bảng chữ ký 2 cột (ô trái: Nơi nhận; ô phải: người ký)."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def ps(lines):
+        return "".join(f"<w:p><w:r><w:t xml:space=\"preserve\">{escape(x)}</w:t></w:r></w:p>" for x in lines)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/'
+           'wordprocessingml/2006/main"><w:body>' + ps(body)
+           + f"<w:tbl><w:tr><w:tc>{ps(left)}</w:tc><w:tc>{ps(right)}</w:tc></w:tr></w:tbl></w:body></w:document>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                   'package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+CV_BODY = ["CƠ QUAN A", "Số: 123/CYA-VP", "V/v tham gia ý kiến dự thảo Thông tư", "quy định về chữ ký số chuyên dùng",
+           "Hà Nội, ngày 05 tháng 3 năm 2026", "Kính gửi:", "- Cục Chứng thực số;", "- Văn phòng Ban.",
+           "Thực hiện đề nghị tại Công văn số 45/CV-ABC, Cơ quan A có ý kiến như sau: M là ký hiệu trong câu."]
+CV_RIGHT = ["KT. GIÁM ĐỐC", "PHÓ GIÁM ĐỐC", "", "Nguyễn Văn An"]
+
+
+def test_admin_form_m_marker_in_noi_nhan_cell():
+    """1.5.0: chữ M đứng riêng một dòng trong khối Nơi nhận (ô trái bảng chữ ký) → Mật; đọc thể thức bằng quy tắc."""
+    from services.ingest import hanh_chinh
+    f = hanh_chinh.from_docx(make_docx(CV_BODY, ["Nơi nhận:", "- Như trên;", "- Lưu: VT, P1.", "M"], CV_RIGHT))
+    assert f["do_mat"] == 1
+    assert f["trich_yeu"] == "tham gia ý kiến dự thảo Thông tư quy định về chữ ký số chuyên dùng"
+    assert f["kinh_gui"] == ["Cục Chứng thực số", "Văn phòng Ban"]
+    assert f["noi_nhan"] == ["Như trên"] and f["luu"] == "VT, P1"
+    assert f["chuc_vu_ky"] == "KT. GIÁM ĐỐC" and f["nguoi_ky"] == "Nguyễn Văn An"
+    # không có dòng M riêng (chữ M chỉ nằm trong câu ở thân văn bản) → không phải văn bản Mật
+    f2 = hanh_chinh.from_docx(make_docx(CV_BODY, ["Nơi nhận:", "- Như trên;", "- Lưu: VT."], CV_RIGHT))
+    assert "do_mat" not in f2
+    # dòng M đứng riêng nhưng KHÔNG nằm trong khối Nơi nhận → không tính
+    f3 = hanh_chinh.from_docx(make_docx(CV_BODY + ["M"], ["Nơi nhận:", "- Như trên;"], CV_RIGHT))
+    assert "do_mat" not in f3
+    # "M." hoặc ngắt dòng mềm vẫn nhận
+    assert hanh_chinh.from_docx(make_docx(CV_BODY, ["Nơi nhận:", "- Lưu: VT.", "M."], CV_RIGHT))["do_mat"] == 1
+
+
+def test_guard_m_marker_in_text():
+    from aicommon.guard import stamp_level
+    assert stamp_level("Nội dung.\n\nNơi nhận:\n- Như trên;\n- Lưu: VT.\nM\n\nGIÁM ĐỐC") == 1
+    assert stamp_level("Phương án M\nM\nNội dung không có khối nơi nhận") == 0
+    assert stamp_level("Nơi nhận:\n- Như trên;\n- Lưu: VT, M.") == 0  # M trong dòng Lưu, không đứng riêng
+
+
+def test_metadata_cong_van_by_vv_and_ky_hieu():
+    from services.ingest.metadata import loai_tu_ky_hieu, rule_based
+    m = rule_based("CƠ QUAN A\n\nSố: 123/CYA-VP\n\nV/v tham gia ý kiến dự thảo Thông tư\n\nKính gửi: Cục X\n")
+    assert m["loai"] == "cong_van" and m["ten"].startswith("V/v tham gia ý kiến") and m["so_hieu"] == "123/CYA-VP"
+    assert loai_tu_ky_hieu("12/TTr-PKT") == "to_trinh" and loai_tu_ky_hieu("5/TB-VP") == "thong_bao"
+
+
+def test_archive_draft_grouping_per_folder():
+    """Trong cùng thư mục: các phiên bản gần trùng → một bản chính (có số hiệu, tên không kiểu nháp), còn lại là bản nháp."""
+    from services.ingest.cleaning import minhash
+    from tools.import_archive import group_drafts, is_draft_name
+    text = ("Cơ quan A tham gia ý kiến dự thảo Thông tư quy định về chữ ký số chuyên dùng như sau: đề nghị bổ sung quy "
+            "định về kiểm tra hiệu lực chứng thư số trước khi ký, làm rõ trách nhiệm của tổ chức cung cấp dịch vụ "
+            "chứng thực, thống nhất thuật ngữ mật mã dân sự theo Luật An ninh mạng. ") * 4
+    items = [
+        {"ten_tep": "CV gop y TT chu ky so - du thao lan 1.docx", "thu_muc": "Cuc CTS/Chu ky so", "mh": minhash(text),
+         "so_hieu": "", "ngay_ban_hanh": "", "ngay_sua_tep": "2026-03-01", "size": 10},
+        {"ten_tep": "CV 123 gop y TT chu ky so.docx", "thu_muc": "Cuc CTS/Chu ky so", "mh": minhash(text + " Xin gửi."),
+         "so_hieu": "123/CYA-VP", "ngay_ban_hanh": "2026-03-05", "ngay_sua_tep": "2026-03-05", "size": 11},
+        {"ten_tep": "CV 123 gop y TT chu ky so.docx", "thu_muc": "Bo TTTT/Chu ky so", "mh": minhash(text),
+         "so_hieu": "123/CYA-VP", "ngay_ban_hanh": "2026-03-05", "ngay_sua_tep": "2026-03-05", "size": 11},
+        {"ten_tep": "Ban nhap bao cao.docx", "thu_muc": "Cuc CTS/Bao cao", "mh": minhash("Báo cáo khác hẳn " * 30),
+         "so_hieu": "", "ngay_ban_hanh": "", "ngay_sua_tep": "2026-01-01", "size": 5},
+    ]
+    group_drafts(items)
+    assert items[0]["ban_nhap"] and items[0]["ban_chinh"] == "CV 123 gop y TT chu ky so.docx"
+    assert not items[1]["ban_nhap"]
+    assert not items[2]["ban_nhap"]  # thư mục khác: không so sánh chéo
+    assert items[3]["ban_nhap"] and "bản nháp" in items[3]["ly_do_nhap"]
+    assert is_draft_name("Tờ trình v2.docx") and is_draft_name("CV (1).doc") and not is_draft_name("CV 45-BC.docx")

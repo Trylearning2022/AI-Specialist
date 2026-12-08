@@ -25,6 +25,7 @@ Tài liệu này hướng dẫn sử dụng, tinh chỉnh các chức năng bổ
 | Hỏi lại khi câu hỏi chưa rõ | Thẻ lựa chọn trong trò chuyện | `orchestrator/clarify.py`, `ClarifyCard.vue` |
 | Hỗ trợ kỹ thuật gộp vào hỏi đáp | Trò chuyện (chế độ Tự động/Kỹ thuật) | `pipelines.ho_tro`, `prompts/vai-tro/ho-tro.md` |
 | Bảo vệ an toàn thông tin | Tự động, trước mọi xử lý | `aicommon/guard.py` |
+| Tóm tắt văn bản (1.5.0) | Đính kèm tệp + "tóm tắt…" trong trò chuyện; tiện ích *Tóm tắt văn bản* | `agent/summarize.py`, `prompts/tom-tat-*.md` |
 | Phân tích văn bản mới | Đính kèm tệp trong trò chuyện; tiện ích *Phân tích văn bản* | `agent/analyze.py`, `skills/phan-tich-*` |
 | Soạn văn bản tham mưu | "Soạn tờ trình…" trong trò chuyện; tiện ích *Soạn văn bản tham mưu* | `agent/draft.py`, `skills/soan-*` |
 | Tổng hợp báo cáo chung | Đính kèm nhiều báo cáo + "tổng hợp"; tiện ích *Tổng hợp báo cáo* | `agent/synth.py`, `summary/core.py` |
@@ -86,6 +87,20 @@ khởi động lại tiến trình nền, tác vụ chạy tiếp từ bước c
 
 **Ưu tiên hỏi đáp trực tiếp:** trước mỗi lượt gọi mô hình, tác vụ nền chờ tới khi không còn ai đang hỏi đáp
 (tối đa `AGENT_YIELD_MAX_S` giây); thẻ tác vụ hiển thị "Đang nhường máy chủ mô hình cho hỏi đáp trực tiếp".
+
+### 6.0. Tóm tắt văn bản (bản 1.5.0)
+
+Yêu cầu **chỉ tóm tắt** ("Tóm tắt văn bản này", "Nêu nội dung chính…", không kèm phân tích, đánh giá, đề xuất) tạo tác vụ
+`tom_tat` thay cho `phan_tich`: không áp bộ tiêu chí, nhanh hơn nhiều trên CPU. Tiện ích *Tóm tắt văn bản* (`/tac-vu/moi/tom_tat`).
+
+| Bước | Thực hiện | Ghi chú |
+|---|---|---|
+| Tiếp nhận | Chương trình | Như phân tích; kiểm tra dấu độ mật |
+| Nhận dạng loại văn bản | Chương trình | Theo dòng tên loại hoặc ký hiệu trong số hiệu (`/TTr-`, `/KH-`, `/BC-`…); chia phần; trích nhiệm vụ, thời hạn |
+| Đọc kỹ từng phần | Mô hình | Tối đa 8 ý + 6 yêu cầu mỗi phần (`prompts/tom-tat-phan.md`); ý có số liệu lạ bị loại |
+| Viết bản tóm tắt | Mô hình | Bố cục theo nhóm loại văn bản (`prompts/tom-tat-theo-loai.md`); độ dài tỷ lệ số phần, trần `SUMMARY_MAX_TOKENS` |
+| Nội dung liên quan đến ngành | Chương trình + mô hình | Chương trình dò đoạn khớp từ khóa ngành (hợp `tu_khoa` của các bộ tiêu chí `skills/phan-tich-*`); có đoạn liên quan → **một** lượt gọi mô hình viết đoạn ≤ 180 từ (`prompts/tom-tat-nganh.md`); không có → câu cố định, không gọi mô hình; căn cứ hết hiệu lực do chương trình phát hiện |
+| Hoàn thiện | Chương trình | Bố cục: tóm tắt → nhiệm vụ, thời hạn (nếu có) → nội dung liên quan đến ngành; dòng có số liệu không có trong văn bản được gắn "(số liệu cần đối chiếu)" |
 
 ### 6.1. Phân tích văn bản mới
 

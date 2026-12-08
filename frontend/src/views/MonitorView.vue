@@ -159,7 +159,7 @@ import PageHeader from '../components/PageHeader.vue'
 
 const RANGES = [{ h: 1, label: '1 giờ' }, { h: 24, label: '24 giờ' }, { h: 168, label: '7 ngày' }, { h: 720, label: '30 ngày' }]
 const ROUTE = { tra_cuu: 'Tra cứu tài liệu', chinh_xac: 'Nguyên văn', ho_tro: 'Hỗ trợ kỹ thuật', tim_tai_lieu: 'Tìm tài liệu', chao_hoi: 'Trò chuyện',
-  tong_hop: 'Tổng hợp', phan_tich: 'Phân tích', soan_thao: 'Soạn thảo', tac_tu: 'Nhiều bước', lam_ro: 'Hỏi lại', bao_ve: 'Chặn ATTT' }
+  tong_hop: 'Tổng hợp', tom_tat: 'Tóm tắt', phan_tich: 'Phân tích', soan_thao: 'Soạn thảo', tac_tu: 'Nhiều bước', lam_ro: 'Hỏi lại', bao_ve: 'Chặn ATTT' }
 const SVC = { orchestrator: 'Điều phối', search: 'Tìm kiếm', exact: 'Văn bản chuẩn', ingest: 'Nạp dữ liệu', summary: 'Tổng hợp (cũ)',
   support: 'Hỗ trợ', agent: 'Tác vụ dài', audit: 'Kiểm toán', gateway: 'Cổng API', 'mo-hinh': 'Máy chủ mô hình' }
 const LEVELS = ['ERROR', 'WARNING', 'INFO']

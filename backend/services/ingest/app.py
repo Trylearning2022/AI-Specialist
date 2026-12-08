@@ -1,5 +1,6 @@
 """ingest-svc – thu nhận, kiểm duyệt (có con người tham gia), lưu trữ và lập chỉ mục tài liệu."""
 import hashlib
+import json
 from datetime import date
 from pathlib import Path
 
@@ -26,6 +27,9 @@ search_svc = SyncSvc(S.search_url)
 exact_svc = SyncSvc(S.exact_url)
 # Nhóm tài liệu (trường "nhom"): phân biệt kho văn bản đơn vị đã ban hành với tài liệu tham khảo khác
 NHOM = {"van_ban_di": "Văn bản đơn vị đã ban hành", "van_ban_den": "Văn bản đến", "tai_lieu": "Tài liệu tham khảo"}
+# Thông tin bổ sung khi nạp hàng loạt kho văn bản (1.5.0): thư mục cấp 1 = cơ quan nhận/gửi, cấp 2 = chủ đề;
+# ban_nhap: bản nháp, bản trung gian (không dùng làm tiền lệ); _chi_quy_tac: trích metadata không gọi mô hình
+THEM_KEYS = {"co_quan_lien_quan", "chu_de", "thu_muc", "ten_tep", "ngay_sua_tep", "ban_nhap", "_chi_quy_tac"}
 LOAI_PREFIX = {"quyet_dinh": "QD", "thong_tu": "TT", "nghi_dinh": "ND", "quy_dinh": "QyD", "huong_dan": "HD",
                "ke_hoach": "KH", "bao_cao": "BC", "cong_van": "CV", "to_trinh": "TTr", "bien_ban": "BB",
                "su_co": "SC", "tai_lieu_ky_thuat": "TLKT", "luat": "LUAT", "phap_lenh": "PL"}
@@ -64,8 +68,10 @@ def _check_meta(meta: dict, user: UserCtx):
 # ---------------- Tác vụ nạp ----------------
 @app.post("/jobs")
 async def upload(file: UploadFile = File(...), do_mat: int = Form(0), don_vi: str = Form("chung"),
-                 loai: str = Form(""), nhom: str = Form(""), user: UserCtx = Depends(current_user)):
-    """nhom: "van_ban_di" – văn bản đơn vị đã ban hành (tờ trình, công văn góp ý…), dùng làm tiền lệ khi tham mưu."""
+                 loai: str = Form(""), nhom: str = Form(""), them: str = Form(""),
+                 user: UserCtx = Depends(current_user)):
+    """nhom: "van_ban_di" – văn bản đơn vị đã ban hành (tờ trình, công văn góp ý…), dùng làm tiền lệ khi tham mưu.
+    them: JSON thông tin bổ sung khi nạp hàng loạt kho văn bản (tools.import_archive) – chỉ nhận các khóa THEM_KEYS."""
     data = await file.read()
     if len(data) > S.max_upload_mb * 1024 * 1024:
         raise HTTPException(413, f"Tệp vượt quá {S.max_upload_mb} MB")
@@ -78,6 +84,12 @@ async def upload(file: UploadFile = File(...), do_mat: int = Form(0), don_vi: st
         if nhom not in NHOM:
             raise HTTPException(422, f"Nhóm tài liệu không hợp lệ: {nhom}")
         meta["nhom"] = nhom
+    if them:
+        try:
+            extra = json.loads(them)
+        except ValueError:
+            raise HTTPException(422, "Trường 'them' không phải JSON hợp lệ")
+        meta.update({k: v for k, v in (extra or {}).items() if k in THEM_KEYS and v not in (None, "", [])})
     _check_meta(meta, user)
     sha = hashlib.sha256(data).hexdigest()
     name = Path(file.filename or "tai-lieu").name[:200]

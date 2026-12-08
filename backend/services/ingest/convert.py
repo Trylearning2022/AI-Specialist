@@ -110,8 +110,9 @@ def ole_to_ooxml(data: bytes, filename: str) -> tuple[bytes, str]:
         return out.read_bytes(), Path(filename).stem + "." + target
 
 
-def convert(data: bytes, filename: str) -> tuple[str, str, bool, list[str]]:
-    """Trả (kind, markdown, có dùng OCR, cảnh báo)."""
+def convert(data: bytes, filename: str, keep: dict | None = None) -> tuple[str, str, bool, list[str]]:
+    """Trả (kind, markdown, có dùng OCR, cảnh báo). keep (tùy chọn): nhận keep["docx"] = nội dung .docx (kể cả .doc
+    đã chuyển đổi) để đọc thể thức hành chính theo đoạn (services/ingest/hanh_chinh.py)."""
     kind = detect_kind(data, filename)
     warns: list[str] = []
     if kind == "ole":
@@ -150,5 +151,7 @@ def convert(data: bytes, filename: str) -> tuple[str, str, bool, list[str]]:
             raise ValueError(f"PDF không có lớp văn bản, cần OCR – {why}")
         return kind, md, False, warns
     if kind in ("docx", "xlsx", "pptx", "html"):
+        if kind == "docx" and keep is not None:
+            keep["docx"] = data
         return kind, _markitdown(data, filename), False, warns
     raise ValueError(f"Chưa hỗ trợ định dạng {kind}")

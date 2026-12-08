@@ -4,6 +4,7 @@ import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { api } from './api'
 
 export const TASK_KIND = {
+  tom_tat: { label: 'Tóm tắt văn bản', icon: 'file', path: '/tac-vu/moi/tom_tat' },
   phan_tich: { label: 'Phân tích văn bản', icon: 'scan', path: '/tac-vu/moi/phan_tich' },
   soan_thao: { label: 'Soạn văn bản tham mưu', icon: 'pen', path: '/tac-vu/moi/soan_thao' },
   gop_y: { label: 'Soạn văn bản tham mưu', icon: 'pen', path: '/tac-vu/moi/soan_thao?mau=soan-cong-van-gop-y&che_do=gop_y' },  // tác vụ 1.4.0

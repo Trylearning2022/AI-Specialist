@@ -1,5 +1,6 @@
 """agent-svc – tác vụ dài theo hướng tác tử (agent), xử lý nền từng bước, hiển thị tiến trình:
 
+    Tóm tắt văn bản           POST /tasks {kind: "tom_tat"}     tóm tắt chuyên sâu theo loại văn bản + 1 đoạn liên quan ngành
     Phân tích văn bản mới     POST /tasks {kind: "phan_tich"}   tóm tắt + vấn đề liên quan đến ngành, có căn cứ
     Soạn văn bản tham mưu     POST /tasks {kind: "soan_thao"}   dàn ý (chờ xác nhận) → viết từng phần → thể thức
     Tổng hợp báo cáo chung    POST /tasks {kind: "tong_hop"}    từ nhiều báo cáo riêng lẻ (kho và/hoặc tệp tải lên)
@@ -171,7 +172,7 @@ def _uploads(ids: list[str], user: UserCtx) -> list[dict]:
 
 # ---------------------------------------------------------------- tác vụ
 class CreateTask(BaseModel):
-    kind: str = Field(pattern="^(phan_tich|soan_thao|gop_y|tong_hop)$")
+    kind: str = Field(pattern="^(tom_tat|phan_tich|soan_thao|gop_y|tong_hop)$")
     title: str = Field("", max_length=300)
     input: dict = Field(default_factory=dict)
     conversation_id: str = ""
@@ -207,15 +208,16 @@ def create_task(req: CreateTask, user: UserCtx) -> dict:
         req.kind = "soan_thao"
         inp.setdefault("mau", GOPY_SKILL)
         inp["che_do"] = "gop_y"
-    if req.kind == "phan_tich":
+    if req.kind in ("phan_tich", "tom_tat"):
+        ten = "Tóm tắt" if req.kind == "tom_tat" else "Phân tích"
         if inp.get("upload_id"):
             u = _uploads([inp["upload_id"]], user)[0]
             inp.update(filename=u["filename"], path=u["path"])
-            title = req.title or f"Phân tích: {u['filename']}"
+            title = req.title or f"{ten}: {u['filename']}"
         elif inp.get("doc_id"):
-            title = req.title or f"Phân tích: {inp['doc_id']}"
+            title = req.title or f"{ten}: {inp['doc_id']}"
         elif len(inp.get("text", "")) >= 80:
-            title = req.title or "Phân tích văn bản dán trực tiếp"
+            title = req.title or f"{ten} văn bản dán trực tiếp"
         else:
             raise HTTPException(400, "Cần chọn tệp, tài liệu trong kho hoặc dán nội dung văn bản (≥ 80 ký tự)")
     elif req.kind == "soan_thao":

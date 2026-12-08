@@ -90,7 +90,10 @@ async def ensure_collection():
                                   ("loai", qm.PayloadSchemaType.KEYWORD), ("do_mat", qm.PayloadSchemaType.INTEGER),
                                   ("trang_thai", qm.PayloadSchemaType.KEYWORD), ("nguon", qm.PayloadSchemaType.KEYWORD),
                                   ("ngay_ban_hanh", qm.PayloadSchemaType.KEYWORD),
-                                  ("section_id", qm.PayloadSchemaType.KEYWORD), ("nhom", qm.PayloadSchemaType.KEYWORD)):
+                                  ("section_id", qm.PayloadSchemaType.KEYWORD), ("nhom", qm.PayloadSchemaType.KEYWORD),
+                                  ("ban_nhap", qm.PayloadSchemaType.BOOL),
+                                  ("co_quan_lien_quan", qm.PayloadSchemaType.KEYWORD),
+                                  ("chu_de", qm.PayloadSchemaType.KEYWORD)):
                 try:
                     await q.create_payload_index(S.qdrant_collection, field, schema)
                 except Exception:  # chế độ local không hỗ trợ chỉ mục payload
@@ -191,13 +194,20 @@ def _acl_filter(user: UserCtx, f: dict | None = None) -> qm.Filter:
     if f.get("nhom"):  # "van_ban_di": chỉ văn bản đơn vị đã ban hành (tiền lệ tham mưu)
         nhom = f["nhom"] if isinstance(f["nhom"], list) else [f["nhom"]]
         must.append(qm.FieldCondition(key="nhom", match=qm.MatchAny(any=nhom)))
+    for key in ("co_quan_lien_quan", "chu_de"):  # kho văn bản đã ban hành: theo thư mục cơ quan, chủ đề
+        if f.get(key):
+            vals = f[key] if isinstance(f[key], list) else [f[key]]
+            must.append(qm.FieldCondition(key=key, match=qm.MatchAny(any=[str(v) for v in vals])))
+    must_not = []
     if f.get("bo_nhom"):  # loại trừ nhóm (ví dụ hỏi đáp thông thường không lấy văn bản đi làm căn cứ)
         bo = f["bo_nhom"] if isinstance(f["bo_nhom"], list) else [f["bo_nhom"]]
-        return qm.Filter(must=must, must_not=[qm.FieldCondition(key="nhom", match=qm.MatchAny(any=bo))])
+        must_not.append(qm.FieldCondition(key="nhom", match=qm.MatchAny(any=bo)))
+    if f.get("bo_ban_nhap"):  # bỏ bản nháp, bản trung gian của kho văn bản
+        must_not.append(qm.FieldCondition(key="ban_nhap", match=qm.MatchValue(value=True)))
     if f.get("tu_ngay") or f.get("den_ngay"):
         must.append(qm.FieldCondition(key="ngay_ban_hanh", range=qm.DatetimeRange(
             gte=f.get("tu_ngay") or None, lte=f.get("den_ngay") or None)))
-    return qm.Filter(must=must)
+    return qm.Filter(must=must, must_not=must_not or None)
 
 
 @app.post("/index")
@@ -218,7 +228,10 @@ async def index(req: IndexReq, user: UserCtx = Depends(require("reviewer", "admi
             "loai": m.get("loai", "khac"), "so_hieu": m.get("so_hieu", ""),
             "ngay_ban_hanh": str(m.get("ngay_ban_hanh") or "") or None,
             "trang_thai": m.get("trang_thai", "con_hieu_luc"), "phien_ban": str(m.get("phien_ban", "1")),
-            "nhom": m.get("nhom") or "tai_lieu", "co_quan": str(m.get("co_quan_ban_hanh") or "")}
+            "nhom": m.get("nhom") or "tai_lieu", "co_quan": str(m.get("co_quan_ban_hanh") or ""),
+            # kho văn bản đã ban hành (1.5.0): thư mục cơ quan nhận/gửi, chủ đề; bản nháp không dùng làm tiền lệ
+            "co_quan_lien_quan": str(m.get("co_quan_lien_quan") or ""), "chu_de": str(m.get("chu_de") or ""),
+            "ban_nhap": bool(m.get("ban_nhap"))}
     if base["ngay_ban_hanh"] and len(base["ngay_ban_hanh"]) == 10:
         base["ngay_ban_hanh"] += "T00:00:00Z"
     points = [qm.PointStruct(id=str(uuid.uuid5(NS, f"{req.doc_id}:{c['chunk_no']}")),

@@ -13,6 +13,7 @@
             ├─► ho_tro       : luong_a trên tài liệu kỹ thuật, trình bày các bước xử lý (vai trò hỗ trợ kỹ thuật)
             ├─► tim_tai_lieu : chỉ liệt kê tài liệu
             ├─► tong_hop     : tạo tác vụ "Tổng hợp báo cáo" (có tệp đính kèm) hoặc gợi ý tài liệu
+            ├─► tom_tat      : tạo tác vụ "Tóm tắt văn bản" – chỉ yêu cầu tóm tắt (tệp đính kèm / văn bản dán dài)
             ├─► phan_tich    : tạo tác vụ "Phân tích văn bản" (tệp đính kèm / văn bản dán dài)
             ├─► soan_thao    : tạo tác vụ "Soạn văn bản tham mưu" (dàn ý chờ xác nhận)
             └─► tac_tu       : tác tử nhiều bước (công cụ theo vai trò, giới hạn bước/thời gian)
@@ -55,6 +56,9 @@ _RE_GOPY = re.compile(r"\b(tham gia ý kiến|góp ý|cho ý kiến)\b", re.I)
 _RE_SUM = re.compile(r"\b(tổng hợp|lập báo cáo|báo cáo tổng hợp|báo cáo chung)\b", re.I)
 _RE_DRAFT = re.compile(r"\b(soạn|dự thảo|xây dựng|viết|lập)\s+(?:giúp\s+|cho\s+tôi\s+|hộ\s+)?(?:một\s+|01\s+)?(?:bản\s+)?"
                        r"(tờ trình|kế hoạch|công văn|báo cáo đề xuất|báo cáo sự cố|báo cáo (?:kết quả )?tự kiểm tra|văn bản đề nghị|văn bản đề xuất|văn bản tham mưu|đề xuất|văn bản góp ý)", re.I)
+# Yêu cầu CHỈ tóm tắt (1.5.0): có "tóm tắt…" và không kèm yêu cầu phân tích, đánh giá → tác vụ tom_tat
+_RE_SUMMARY = re.compile(r"\b(tóm tắt|tóm lược|tóm gọn|nội dung chính|ý chính)\b", re.I)
+_RE_ASSESS = re.compile(r"\b(phân tích|đánh giá|rà soát|nhận xét|nhận định|đề xuất|tham mưu|tác động|ảnh hưởng)\b", re.I)
 _RE_ANALYZE = re.compile(r"\b(phân tích|rà soát|góp ý|nhận xét|đánh giá|tóm tắt|đọc)\b", re.I)
 # [TINH CHỈNH] Từ khóa → mẫu văn bản tham mưu (skills/soan-*)
 # Cụm từ cụ thể đặt TRƯỚC (báo cáo sự cố, tự kiểm tra, đề nghị triển khai SPMM dùng chung mẫu báo cáo / công văn).
@@ -127,6 +131,11 @@ async def gop_y(user: UserCtx, question: str, history, summary, filters, attachm
 
 
 # ---------------- Định tuyến ----------------
+def is_summary_request(q: str) -> bool:
+    """Người dùng chỉ cần tóm tắt (không yêu cầu phân tích, đánh giá): "Tóm tắt văn bản này", "Nêu nội dung chính"."""
+    return bool(_RE_SUMMARY.search(q)) and not _RE_ASSESS.search(q)
+
+
 async def route(question: str, mode: str, attachments: int = 0) -> str:
     """Định tuyến: quy tắc trước (nhanh, tất định), mô hình nhỏ chỉ khi không khớp quy tắc nào."""
     if mode and mode != "tu_dong":
@@ -135,15 +144,17 @@ async def route(question: str, mode: str, attachments: int = 0) -> str:
     if attachments:  # có tệp đính kèm: tham gia ý kiến, tổng hợp (nhiều tệp + "tổng hợp") hoặc phân tích
         if _RE_GOPY.search(q):
             return "gop_y"
-        return "tong_hop" if (attachments > 1 and _RE_SUM.search(q)) else "phan_tich"
+        if attachments > 1 and _RE_SUM.search(q):
+            return "tong_hop"
+        return "tom_tat" if is_summary_request(q) else "phan_tich"
     if _RE_GREET.match(q) and len(q.split()) <= 8:
         return "chao_hoi"
     if _RE_GOPY.search(q) and re.search(r"\bdự thảo\b", q, re.I):
         return "gop_y"  # chưa đính kèm dự thảo: pipeline hướng dẫn đính kèm
     if _RE_DRAFT.search(q):
         return "soan_thao"
-    if len(q) >= 1500 and _RE_ANALYZE.search(q[:300]):  # dán nguyên văn bản dài kèm yêu cầu phân tích
-        return "phan_tich"
+    if len(q) >= 1500 and _RE_ANALYZE.search(q[:300]):  # dán nguyên văn bản dài kèm yêu cầu phân tích / tóm tắt
+        return "tom_tat" if is_summary_request(q[:300]) else "phan_tich"
     if _RE_EXACT.search(q):
         return "chinh_xac"
     if _RE_SUPPORT.search(q):
@@ -542,6 +553,40 @@ async def phan_tich(user: UserCtx, question: str, history, summary, filters, att
                                         "nhiệm vụ – thời hạn, đối chiếu cơ sở tri thức, điểm cần lưu ý." + extra))
 
 
+async def tom_tat(user: UserCtx, question: str, history, summary, filters, attachments: list | None = None,
+                  conversation_id: str = "", **_) -> AsyncIterator[dict]:
+    """Tóm tắt chuyên sâu: tệp đính kèm đầu tiên (hoặc văn bản dán dài); đoạn cuối nêu nội dung liên quan đến ngành."""
+    steps = Steps([("tao", "Tạo tác vụ tóm tắt văn bản")])
+    yield steps.plan()
+    yield steps.start("tao")
+    q = question.strip()
+    # câu lệnh trống ("Tóm tắt văn bản này") → không có trọng tâm riêng; còn lại là trọng tâm người dùng muốn nhấn mạnh
+    plain = re.fullmatch(r"(hãy\s+|xin\s+)?(tóm tắt|tóm lược|tóm gọn|nêu nội dung chính|nêu ý chính)"
+                         r"(\s+(giúp|giùm|hộ|cho|tôi|mình|văn bản|tài liệu|tệp|này|nội dung|đính kèm|của|chính))*\s*[.!]?", q, re.I)
+    yeu_cau = "" if plain else q[:500]
+    try:
+        if attachments:
+            t = await _create_task(user, "tom_tat", {"upload_id": attachments[0], "yeu_cau": yeu_cau}, conversation_id)
+        elif len(q) >= 1500:
+            t = await _create_task(user, "tom_tat", {"text": q, "yeu_cau": ""}, conversation_id)
+        else:
+            yield steps.skip("tao", "Chưa có văn bản")
+            yield ev("final", answer="Để tóm tắt văn bản, đồng chí **đính kèm tệp** (nút kẹp giấy ở ô nhập) rồi gửi "
+                                     "yêu cầu, hoặc mở tiện ích **Tóm tắt văn bản**.", open_module="tom-tat",
+                     verify={"ok": True}, warnings=[])
+            return
+    except ServiceError as e:
+        yield steps.done("tao", e.detail, status="loi")
+        yield ev("final", answer=f"Không tạo được tác vụ tóm tắt: {e.detail}", verify={"ok": False}, warnings=[e.detail])
+        return
+    yield steps.done("tao")
+    extra = f" Trọng tâm đồng chí yêu cầu được trình bày kỹ hơn: “{yeu_cau[:200]}”." if yeu_cau else ""
+    yield ev("final", **_task_answer(t, "Đã tiếp nhận văn bản và tạo tác vụ **tóm tắt** (chạy nền, theo dõi tiến trình "
+                                        "bên dưới). Kết quả gồm: tóm tắt chuyên sâu theo bố cục của loại văn bản, nhiệm vụ – "
+                                        "thời hạn (nếu có) và một đoạn ngắn về nội dung liên quan đến ngành. Cần đánh giá theo "
+                                        "bộ tiêu chí ngành thì dùng **Phân tích văn bản**." + extra))
+
+
 async def soan_thao(user: UserCtx, question: str, history, summary, filters, attachments: list | None = None,
                     conversation_id: str = "", **_) -> AsyncIterator[dict]:
     steps = Steps([("tao", "Tạo tác vụ soạn văn bản tham mưu")])
@@ -660,5 +705,5 @@ async def tra_cuu(user: UserCtx, question: str, history: list[dict], summary: st
 
 
 PIPELINES = {"tra_cuu": tra_cuu, "gop_y": gop_y, "chinh_xac": luong_b, "ho_tro": ho_tro, "tim_tai_lieu": tim_tai_lieu,
-             "chao_hoi": chao_hoi, "tong_hop": tong_hop, "phan_tich": phan_tich, "soan_thao": soan_thao,
+             "chao_hoi": chao_hoi, "tong_hop": tong_hop, "tom_tat": tom_tat, "phan_tich": phan_tich, "soan_thao": soan_thao,
              "tac_tu": tac_tu}

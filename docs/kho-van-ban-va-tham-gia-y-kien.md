@@ -25,21 +25,43 @@
 
 ## 1. Kho văn bản đã ban hành
 
-### 1.1. Nạp kho văn bản cũ
+### 1.1. Nạp kho văn bản cũ (bản 1.5.0)
 
-Văn bản đơn vị đã ký ban hành (tờ trình, công văn tham gia ý kiến, báo cáo…) được nạp vào Luồng A với nhóm `van_ban_di`:
+Văn bản đơn vị đã ký ban hành (tờ trình, công văn tham gia ý kiến, công văn đề nghị, báo cáo…) được nạp vào Luồng A
+với nhóm `van_ban_di`. Kho được tổ chức theo thư mục:
 
-```bash
-# Kiểm tra danh sách tệp sẽ nạp
-python -m tools.import_archive /du-lieu/van-ban-di --thu
-# Nạp, đưa vào hàng chờ kiểm duyệt (mặc định)
-python -m tools.import_archive /du-lieu/van-ban-di --don-vi chung --do-mat 0
-# Kho đã được rà soát trước: duyệt Luồng A ngay bằng tài khoản hệ thống (ghi vết đầy đủ)
-python -m tools.import_archive /du-lieu/van-ban-di --duyet
+```
+<thư mục gốc>/<cơ quan nhận/gửi>/<chủ đề>/…/<tệp .docx, .doc>
 ```
 
-- Hỗ trợ `.doc .docx .pdf .md .txt .odt .rtf`, duyệt thư mục con. Tệp `.doc` cũ được chuyển bằng LibreOffice chạy cục bộ; ảnh máy chủ cần xây dựng với `INSTALL_LIBREOFFICE=1`.
-- Tệp trùng hoàn toàn (theo mã băm) được bỏ qua; chạy lại nhiều lần an toàn.
+Thư mục cấp 1 được ghi thành `co_quan_lien_quan`, cấp 2 trở xuống thành `chu_de`: AI Local lọc được "đơn vị đã gửi gì
+cho cơ quan X về chủ đề Y".
+
+```bash
+# Kiểm tra danh sách tệp sẽ nạp (đánh dấu tệp có tên kiểu bản nháp)
+docker compose --profile tools run --rm -v /du-lieu/kho-van-ban:/kho:ro tools python -m tools.import_archive /kho --thu
+# Nạp cả kho, đánh dấu bản nháp, duyệt cả lô; báo cáo CSV ghi vào volume dữ liệu (/data/bao-cao-nap-kho/)
+docker compose --profile tools run --rm -v /du-lieu/kho-van-ban:/kho:ro tools \
+    python -m tools.import_archive /kho --duyet
+# Lấy báo cáo ra máy chủ (tên tệp in ở cuối lần chạy trên)
+docker compose --profile tools run --rm tools cat /data/bao-cao-nap-kho/<thời-điểm>.csv > bao-cao-nap-kho.csv
+```
+
+Container `tools` chạy hệ tệp chỉ đọc, người dùng không đặc quyền nên không ghi trực tiếp ra thư mục máy chủ; thư mục kho
+chỉ cần quyền đọc cho mọi người dùng (`chmod -R a+rX /du-lieu/kho-van-ban`).
+
+| Nội dung | Cách xử lý |
+|---|---|
+| Định dạng | Mặc định chỉ `.docx`, `.doc` (`.doc` chuyển bằng LibreOffice cục bộ – ảnh cần `INSTALL_LIBREOFFICE=1`); `--tat-ca` thêm `.pdf .odt .rtf .md .txt`. Bỏ qua tệp tạm `~$…`, tệp ẩn, tệp rỗng |
+| Trùng lặp | Tệp trùng mã băm (kể cả cùng một tệp chép ở hai thư mục) bỏ qua; chạy lại nhiều lần an toàn |
+| Thông tin văn bản | Trích bằng **quy tắc**, không gọi mô hình (nhanh trên CPU): số, ký hiệu, ngày, loại (theo dòng tên loại, ký hiệu `/TTr-`, `/BC-`…, hoặc trích yếu `V/v`), trích yếu, Kính gửi, Nơi nhận, dòng Lưu, chức vụ và họ tên người ký (`services/ingest/hanh_chinh.py`) |
+| **Độ mật – ký hiệu "M"** | Chữ **M đứng riêng một dòng trong khối Nơi nhận** (góc dưới bên trái) → văn bản **Mật**: độ mật được tự nâng (ghi cảnh báo), chỉ người có cấp độ Mật trở lên tìm thấy. Dòng M ở chỗ khác hoặc chữ M trong dòng "Lưu: …" không tính. Văn bản vượt `SYSTEM_MAX_CLEARANCE` bị từ chối, ghi trong báo cáo |
+| **Bản nháp** | Trong cùng một thư mục, các tệp nội dung gần trùng (MinHash ≥ `--nguong-nhap`, mặc định 0,8) là các phiên bản của một văn bản → giữ **bản chính** (có số hiệu và ngày ban hành → tên tệp không kiểu "nháp, dự thảo, v2, (1)…" → sửa sau cùng); các bản còn lại vẫn nạp nhưng gắn `ban_nhap` và **không dùng làm tiền lệ**. Tệp đứng riêng có tên kiểu bản nháp và chưa có số hiệu cũng là bản nháp |
+| Duyệt | `--duyet`: duyệt Luồng A cả lô bằng tài khoản hệ thống (ghi vết kiểm toán); không có `--duyet`: vào hàng chờ kiểm duyệt |
+| Báo cáo | CSV mở bằng Excel: từng tệp – trạng thái, cơ quan, chủ đề, loại, số hiệu, ngày, trích yếu, Kính gửi, người ký, độ mật, bản nháp (bản chính tương ứng), lý do, cảnh báo |
+
+- Kết quả trích thông tin, độ mật, bản nháp cần được cán bộ rà trên báo cáo CSV trước khi dùng rộng rãi; sửa từng văn bản tại **Danh mục tài liệu** hoặc nạp lại.
+- Ký hiệu "M" được nhận cả khi tải tệp lên trong trò chuyện, tóm tắt, phân tích: văn bản Mật vượt quyền người dùng bị từ chối xử lý.
 - Trên giao diện **Nạp dữ liệu**: chọn **Nhóm = Văn bản đơn vị đã ban hành**.
 - Văn bản có độ mật vượt cấp độ hệ thống được phép xử lý bị phân hệ nạp từ chối; `--do-mat` phải khai đúng.
 

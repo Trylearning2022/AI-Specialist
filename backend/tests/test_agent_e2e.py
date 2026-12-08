@@ -80,6 +80,40 @@ def test_chat_with_attachment_creates_analysis_task():
     assert t["status"] == "xong" and t["conversation_id"] == fin["conversation_id"]
 
 
+def test_summary_task_deep_with_short_sector_section():
+    """1.5.0: chỉ yêu cầu tóm tắt → tác vụ tom_tat (không chạy bộ tiêu chí); đoạn cuối về nội dung liên quan đến ngành."""
+    uid = upload("ke-hoach-tom-tat.md", NEW_DOC)
+    ev = sse({"message": "Tóm tắt văn bản này giúp tôi", "attachments": [uid]})
+    fin = ev[-1][1]
+    assert fin["route"] == "tom_tat" and fin["task"]["kind"] == "tom_tat"
+    t = wait_task(fin["task"]["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    assert [p["id"] for p in t["plan"]] == ["tiep_nhan", "cau_truc", "doc_phan", "tom_tat", "nganh", "hoan_thien"]
+    a, md = t["artifacts"], t["result"]
+    assert a["kind_vb"] == "ke_hoach"
+    assert "## I. Tóm tắt nội dung" in md and "Nội dung liên quan đến ngành" in md
+    assert "Tiêu đề mô hình tự thêm" not in md                      # bố cục do chương trình dựng
+    assert "777" not in md                                           # ý có số bịa ở bước đọc phần bị loại
+    assert "123456 thiết bị được cấp phát. *(số liệu cần đối chiếu)*" in md  # số bịa ở bản tóm tắt được đánh dấu
+    assert "chứng thực số" in a["sector"]["text"] and a["sector"]["vi_tri"]
+    assert "## II. Các vấn đề liên quan" not in md and "Phụ lục. Tiêu chí" not in md  # không có báo cáo tiêu chí
+    assert any("Phòng Kỹ thuật" in x["chu_the"] for x in a["assignments"])
+    assert any("số liệu" in w for w in t["warnings"])
+
+
+def test_summary_without_sector_content_skips_model():
+    doc = ("CÔNG VĂN\nVề việc tổ chức hội nghị tổng kết công tác năm\n\nSố: 12/CV-VP\n\n"
+           "Văn phòng đề nghị các phòng chuẩn bị báo cáo tổng kết công tác năm, gửi về Văn phòng trước ngày 20/12/2026 "
+           "để tổng hợp. Hội nghị tổ chức tại hội trường cơ quan, thành phần gồm lãnh đạo các phòng.\n")
+    uid = upload("cv-hoi-nghi.md", doc)
+    t = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "tom_tat", "input": {"upload_id": uid}}).json()
+    assert t["kind_label"] == "Tóm tắt văn bản" and t["title"].startswith("Tóm tắt:")
+    t = wait_task(t["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    assert t["artifacts"]["kind_vb"] == "cong_van"
+    assert "không có nội dung liên quan trực tiếp" in t["artifacts"]["sector"]["text"]
+
+
 def test_draft_outline_confirm_then_write():
     r = c.post("/api/chat/chat", headers=H("canbo"), json={
         "message": "Soạn tờ trình về việc cấp bổ sung thiết bị lưu khóa bí mật USB Token", "stream": False}).json()
@@ -335,3 +369,68 @@ def test_gop_y_mode_alias_autodetect_and_validation():
     r = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "soan_thao", "input": {
         "mau": "soan-cong-van-gop-y", "che_do": "gop_y"}})
     assert r.status_code == 400 and "dự thảo" in r.text
+
+
+def _docx(path, body: list[str], noi_nhan: list[str]):
+    """Văn bản .docx kiểu Nghị định 30: thân văn bản + bảng chữ ký (ô trái Nơi nhận, ô phải người ký)."""
+    from docx import Document as Docx
+    d = Docx()
+    for x in body:
+        d.add_paragraph(x)
+    t = d.add_table(rows=1, cols=2)
+    left, right = t.rows[0].cells
+    left.text = noi_nhan[0]
+    for x in noi_nhan[1:]:
+        left.add_paragraph(x)
+    right.text = "KT. GIÁM ĐỐC"
+    for x in ("PHÓ GIÁM ĐỐC", "", "Nguyễn Văn An"):
+        right.add_paragraph(x)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    d.save(str(path))
+
+
+def test_import_archive_folders_drafts_and_m_marker(tmp_path):
+    """1.5.0: nạp kho theo thư mục <cơ quan>/<chủ đề>; bản nháp được đánh dấu, không làm tiền lệ; ký hiệu M → Mật."""
+    import csv
+
+    from tools.import_archive import main
+    tag = str(int(time.time()))
+    root = tmp_path / "kho"
+    body = [f"CƠ QUAN A", f"Số: {tag[-4:]}/CYA-VP", "V/v tham gia ý kiến dự thảo Thông tư về chữ ký số chuyên dùng",
+            "Kính gửi: Cục Chứng thực số",
+            f"Cơ quan A đề nghị bổ sung quy định kiểm tra hiệu lực chứng thư số trước khi ký (mã lô {tag}). "
+            "Đề nghị thống nhất thuật ngữ mật mã dân sự theo Luật An ninh mạng; làm rõ trách nhiệm của tổ chức "
+            "cung cấp dịch vụ chứng thực chữ ký số chuyên dùng đối với thuê bao là cơ quan nhà nước.",
+            "Về Điều 5 dự thảo: đề nghị quy định rõ thời hạn thu hồi chứng thư số khi cán bộ chuyển công tác, nghỉ hưu "
+            "hoặc thiết bị lưu khóa bí mật bị mất, hư hỏng; bổ sung trách nhiệm báo cáo của cơ quan quản lý thuê bao.",
+            "Về Điều 9 dự thảo: đề nghị bổ sung yêu cầu thiết bị lưu khóa bí mật phải được kiểm định, đánh giá trước khi "
+            "đưa vào sử dụng và được quản lý thống nhất theo quy định của Ban Cơ yếu Chính phủ."]
+    _docx(root / "Cuc Chung thuc so" / "Chu ky so" / "CV gop y - du thao.docx", body[:1] + body[2:],
+          ["Nơi nhận:", "- Như trên;", "- Lưu: VT."])
+    _docx(root / "Cuc Chung thuc so" / "Chu ky so" / "CV gop y chu ky so.docx", body + ["Trân trọng."],
+          ["Nơi nhận:", "- Như trên;", "- Lưu: VT, P1.", "M"])
+    (root / "Cuc Chung thuc so" / "Chu ky so" / "~$CV tam.docx").write_bytes(b"x")
+    (root / "Cuc Chung thuc so" / "ghi-chu.pdf").write_bytes(b"%PDF-1.4")
+    report = tmp_path / "bao-cao.csv"
+    assert main([str(root), "--duyet", "--bao-cao", str(report)]) == 0
+    rows = {r["tep"].replace("\\", "/"): r for r in csv.DictReader(report.open(encoding="utf-8-sig"))}
+    final, draft = rows["Cuc Chung thuc so/Chu ky so/CV gop y chu ky so.docx"], rows["Cuc Chung thuc so/Chu ky so/CV gop y - du thao.docx"]
+    assert final["trang_thai"] == "da_duyet" and draft["trang_thai"] == "da_duyet"
+    assert final["co_quan_lien_quan"] == "Cuc Chung thuc so" and final["chu_de"] == "Chu ky so"
+    assert final["do_mat"] == "1" and final["ban_nhap"] == "" and final["loai"] == "cong_van"
+    assert final["kinh_gui"] == "Cục Chứng thực số" and final["nguoi_ky"] == "Nguyễn Văn An"
+    assert draft["ban_nhap"] == "có" and draft["ban_chinh"] == "CV gop y chu ky so.docx"
+    assert rows["Cuc Chung thuc so/Chu ky so/~$CV tam.docx"]["trang_thai"] == "bo_qua"
+    assert rows["Cuc Chung thuc so/ghi-chu.pdf"]["trang_thai"] == "bo_qua"  # mặc định chỉ nạp .docx, .doc
+    j = c.get(f"/api/ingest/jobs/{final['job_id']}", headers=H("kiemduyet1")).json()
+    assert any("chữ M trong khối Nơi nhận" in w for w in j["warnings"]) and j["meta"]["do_mat"] == 1
+    # tiền lệ: bỏ bản nháp; văn bản Mật chỉ người có cấp độ Mật trở lên thấy
+    q = {"query": f"kiểm tra hiệu lực chứng thư số trước khi ký {tag}", "top_k": 10,
+         "filters": {"nhom": "van_ban_di", "bo_ban_nhap": True, "co_quan_lien_quan": "Cuc Chung thuc so"}}
+    hits = c.post("/api/search/search", headers=H("kiemduyet1"), json=q).json()["results"]
+    ids = {h["doc_id"] for h in hits}
+    dj = c.get(f"/api/ingest/jobs/{draft['job_id']}", headers=H("kiemduyet1")).json()
+    assert j["doc_id"] in ids and dj["doc_id"] not in ids
+    q["filters"].pop("bo_ban_nhap")
+    assert dj["doc_id"] in {h["doc_id"] for h in c.post("/api/search/search", headers=H("kiemduyet1"), json=q).json()["results"]}
+    assert j["doc_id"] not in {h["doc_id"] for h in c.post("/api/search/search", headers=H("canbo"), json=q).json()["results"]}

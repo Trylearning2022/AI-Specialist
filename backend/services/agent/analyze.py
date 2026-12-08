@@ -18,7 +18,6 @@ import logging
 import re
 
 from aicommon.config import get_settings
-from aicommon.guard import stamp_level
 from aicommon.internal import ServiceError, SyncSvc
 from aicommon.llm import LLMError
 from aicommon.resources import domain_context, expired_laws, glossary_hits, prompt
@@ -96,7 +95,7 @@ def run(ctx: Ctx):
                 doc = D.Doc("VB", inp.get("ten") or "Văn bản dán trực tiếp", inp.get("text", ""), {})
             if len(doc.markdown.strip()) < 80:
                 raise ValueError("Văn bản quá ngắn hoặc không đọc được nội dung để phân tích.")
-            lv = stamp_level(doc.markdown[:4000])
+            lv = D.doc_level(doc)  # dấu độ mật đầu văn bản, ký hiệu "M" trong khối Nơi nhận
             if lv > S.system_max_clearance or lv > ctx.user.clearance:
                 raise PermissionError(f"Văn bản mang dấu độ mật “{DO_MAT.get(lv, lv)}” vượt cấp độ được phép xử lý.")
             for w in doc.warnings:

@@ -87,6 +87,8 @@
       </div>
 
 
+      <router-link v-if="m.data?.open_module === 'tom-tat'" class="btn sm" to="/tac-vu/moi/tom_tat">
+        <Icon name="file" :size="14" /> Mở tiện ích Tóm tắt văn bản</router-link>
       <router-link v-if="m.data?.open_module === 'gop-y'" class="btn sm"
                    :to="{ path: '/tac-vu/moi/soan_thao', query: { mau: 'soan-cong-van-gop-y', che_do: 'gop_y' } }">
         <Icon name="pen" :size="14" /> Soạn công văn tham gia ý kiến dự thảo</router-link>
@@ -140,7 +142,7 @@ const html = computed(() => {
 })
 const plainAnswer = computed(() => [props.m.content, ...(props.m.data?.exact_blocks || []).map((b) => `${b.locator || ''} ${b.so_hieu}:\n${b.text}`)].join('\n\n'))
 const routeLabel = computed(() => props.m.data?.route_label || '')
-const ROUTE_ICON = { tong_hop: 'merge', phan_tich: 'scan', soan_thao: 'pen', lam_ro: 'help', bao_ve: 'shield' }
+const ROUTE_ICON = { tong_hop: 'merge', tom_tat: 'file', phan_tich: 'scan', soan_thao: 'pen', lam_ro: 'help', bao_ve: 'shield' }
 const routeIcon = computed(() => MODES.find((x) => x.id === props.m.data?.route)?.icon || ROUTE_ICON[props.m.data?.route] || 'chat')
 const elapsed = computed(() => Math.max(0, Math.round((chat.now - (props.m.t0 || chat.now)) / 1000)))
 const took = computed(() => {
@@ -151,7 +153,7 @@ const took = computed(() => {
 const warnings = computed(() => [...(props.m.data?.warnings || []), ...(props.m.data?.interpret_warnings || [])])
 const trust = computed(() => {
   const d = props.m.data || {}
-  if (props.m.pending || props.m.stopped || !d.verify || ['chao_hoi', 'lam_ro', 'phan_tich', 'soan_thao', 'tong_hop'].includes(d.route)) return null
+  if (props.m.pending || props.m.stopped || !d.verify || ['chao_hoi', 'lam_ro', 'tom_tat', 'phan_tich', 'soan_thao', 'tong_hop'].includes(d.route)) return null
   if (d.guard) return { kind: 'bad', icon: 'shield', text: 'Đã chặn theo quy định ATTT', title: 'Nội dung không được xử lý và không được lưu' }
   if (d.exact_blocks?.length) return { kind: 'b', icon: 'lock', text: 'Nguyên văn đã kiểm chứng', title: 'Trích trực tiếp từ kho văn bản chuẩn đã duyệt hai cấp' }
   if (d.verify.ok === false) return { kind: 'bad', icon: 'alert', text: 'Cần đối chiếu', title: 'Câu trả lời chưa qua đủ các bước kiểm chứng' }

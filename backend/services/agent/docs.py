@@ -33,17 +33,30 @@ class Doc:
 
 def load_upload(upload_id: str, filename: str, path: str, label: str = "VB") -> Doc:
     """Chuyển tệp đính kèm sang Markdown (dùng lại bộ chuyển đổi của phân hệ nạp: MarkItDown, docling OCR)."""
+    from services.ingest import hanh_chinh
     from services.ingest.cleaning import clean_markdown
     from services.ingest.convert import convert
     from services.ingest.metadata import rule_based
 
     data = Path(path).read_bytes()
-    _, md, ocr, warns = convert(data, filename)
+    keep: dict = {}
+    _, md, ocr, warns = convert(data, filename, keep)
+    form = hanh_chinh.from_docx(keep["docx"]) if keep.get("docx") else hanh_chinh.from_text(md)
     md, cw, _ = clean_markdown(md)
-    meta = rule_based(md)
+    meta = {**{k: v for k, v in form.items() if k != "do_mat"}, **rule_based(md)}
+    if form.get("do_mat"):  # ký hiệu "M" trong khối Nơi nhận – tác vụ kiểm tra với quyền người dùng (doc_level)
+        meta["do_mat_phat_hien"] = int(form["do_mat"])
     if ocr:
         warns.append("Tài liệu được nhận dạng ký tự (OCR): cần đối chiếu số liệu với bản gốc.")
     return Doc(label, meta.get("ten") or Path(filename).stem, md, meta, f"upload:{upload_id}", [*warns, *cw])
+
+
+def doc_level(doc: Doc) -> int:
+    """Độ mật nhận ra trên văn bản: dấu MẬT/TỐI MẬT/TUYỆT MẬT ở đầu văn bản, ký hiệu "M" trong khối Nơi nhận ở cuối."""
+    from aicommon.guard import stamp_level
+    md = doc.markdown
+    return max(stamp_level(md[:4000] + "\n" + md[-4000:]), int(doc.meta.get("do_mat_phat_hien") or 0),
+               int(doc.meta.get("do_mat") or 0))
 
 
 def load_registered(user: UserCtx, doc_id: str, label: str) -> Doc:

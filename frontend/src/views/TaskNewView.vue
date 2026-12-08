@@ -6,9 +6,9 @@
 
     <div class="newtask">
       <div class="card">
-        <!-- ===================== Phân tích văn bản ===================== -->
-        <template v-if="kind === 'phan_tich'">
-          <h3>1. Văn bản cần phân tích</h3>
+        <!-- ===================== Tóm tắt / Phân tích văn bản ===================== -->
+        <template v-if="kind === 'phan_tich' || kind === 'tom_tat'">
+          <h3>1. Văn bản cần {{ kind === 'tom_tat' ? 'tóm tắt' : 'phân tích' }}</h3>
           <div class="seg narrow" style="margin-bottom:.7rem">
             <button :class="{ on: src === 'file' }" @click="src = 'file'">Tải tệp lên</button>
             <button :class="{ on: src === 'doc' }" @click="src = 'doc'">Tài liệu trong kho</button>
@@ -16,7 +16,14 @@
           </div>
           <FileDrop v-if="src === 'file'" v-model="files" :multiple="false" />
           <DocPicker v-if="src === 'doc'" v-model="docs" :multiple="false" />
-          <textarea v-if="src === 'text'" v-model="f.text" rows="10" class="field" placeholder="Dán toàn văn văn bản cần phân tích (tối thiểu 80 ký tự)…" />
+          <textarea v-if="src === 'text'" v-model="f.text" rows="10" class="field" placeholder="Dán toàn văn văn bản (tối thiểu 80 ký tự)…" />
+        </template>
+        <template v-if="kind === 'tom_tat'">
+          <h3>2. Trọng tâm cần tóm tắt kỹ (tùy chọn)</h3>
+          <input v-model="f.yeu_cau" class="field" placeholder="Ví dụ: Nêu kỹ các nhiệm vụ giao cho đơn vị và thời hạn thực hiện" />
+          <p class="muted small">Bố cục bản tóm tắt tự chọn theo loại văn bản (luật, nghị định, kế hoạch, báo cáo, công văn, tờ trình…).</p>
+        </template>
+        <template v-if="kind === 'phan_tich'">
           <h3>2. Bộ tiêu chí phân tích của ngành</h3>
           <div class="choice-grid">
             <label v-for="c in cat.criteria" :key="c.name" :class="['choice', { on: f.bo_tieu_chi === c.name }]">
@@ -156,6 +163,11 @@ const f = reactive({ text: '', bo_tieu_chi: '', yeu_cau: '', mau: '', chu_de: ''
   cv_co_quan: '', cv_so_hieu: '', cv_ngay: '', ten_du_thao: '', che_do: '' })
 
 const META = {
+  tom_tat: { title: 'Tóm tắt văn bản', icon: 'file', desc: 'Tóm tắt chuyên sâu theo bố cục của loại văn bản; cuối bản tóm tắt có một đoạn ngắn về nội dung liên quan đến ngành.',
+    note: 'Nhanh hơn Phân tích văn bản vì không áp bộ tiêu chí ngành. Cần đánh giá, đề xuất theo bộ tiêu chí thì dùng Phân tích văn bản.',
+    steps: [['Tiếp nhận, chuyển đổi', 'Đọc tệp, nhận dạng ký tự nếu là bản scan'], ['Nhận dạng loại văn bản', 'Chia phần; chương trình trích thời hạn, nhiệm vụ'],
+      ['Đọc kỹ từng phần', 'Ghi chép chi tiết, giữ nguyên số liệu'], ['Viết bản tóm tắt', 'Bố cục theo loại văn bản'],
+      ['Nội dung liên quan đến ngành', 'Chương trình dò đoạn liên quan; một đoạn phân tích ngắn'], ['Hoàn thiện', 'Đánh dấu số liệu cần đối chiếu']] },
   phan_tich: { title: 'Phân tích văn bản mới', icon: 'scan', desc: 'Tóm tắt và chỉ ra các vấn đề liên quan đến ngành, có trích dẫn căn cứ; chạy nền, theo dõi từng bước.',
     note: 'Trên máy chủ CPU, văn bản 20–30 trang có thể mất vài chục phút. Tác vụ tự nhường máy chủ mô hình khi có người hỏi đáp trực tiếp.',
     steps: [['Tiếp nhận, chuyển đổi', 'Đọc tệp, nhận dạng ký tự nếu là bản scan'], ['Cấu trúc, trích xuất', 'Chương trình trích thời hạn, nhiệm vụ, văn bản viện dẫn'],
@@ -188,7 +200,7 @@ const params = computed(() => cat.value.reports.find((r) => r.name === f.skill)?
 const upIds = computed(() => files.value.filter((x) => x.id).map((x) => x.id))
 const valid = computed(() => {
   if (files.value.some((x) => x.uploading)) return false
-  if (kind.value === 'phan_tich') return src.value === 'file' ? upIds.value.length > 0 : src.value === 'doc' ? docs.value.length > 0 : f.text.trim().length >= 80
+  if (['phan_tich', 'tom_tat'].includes(kind.value)) return src.value === 'file' ? upIds.value.length > 0 : src.value === 'doc' ? docs.value.length > 0 : f.text.trim().length >= 80
   if (kind.value === 'soan_thao' && isGopY.value) return upIds.value.length > 0 && !cvFiles.value.some((x) => x.uploading) && f.don_vi.trim().length >= 2
   if (kind.value === 'soan_thao') return f.mau && f.chu_de.trim().length >= 5
   return f.skill && f.title.trim().length >= 3 && (docs.value.length || upIds.value.length)
@@ -214,8 +226,8 @@ async function create() {
   busy.value = true
   try {
     let input = {}, title = ''
-    if (kind.value === 'phan_tich') {
-      input = { bo_tieu_chi: f.bo_tieu_chi, yeu_cau: f.yeu_cau.trim() }
+    if (['phan_tich', 'tom_tat'].includes(kind.value)) {
+      input = kind.value === 'tom_tat' ? { yeu_cau: f.yeu_cau.trim() } : { bo_tieu_chi: f.bo_tieu_chi, yeu_cau: f.yeu_cau.trim() }
       if (src.value === 'file') input.upload_id = upIds.value[0]
       else if (src.value === 'doc') input.doc_id = docs.value[0].doc_id
       else input.text = f.text

@@ -10,7 +10,7 @@ from aicommon.db import Base, utcnow
 CHO, DANG_CHAY, CHO_XAC_NHAN, XONG, LOI, DA_HUY = "cho", "dang_chay", "cho_xac_nhan", "xong", "loi", "da_huy"
 ACTIVE = (CHO, DANG_CHAY)
 # gop_y: tác vụ bản 1.4.0 – nay "tham gia ý kiến dự thảo" là hình thức của Công văn trong phân hệ soạn thảo
-KINDS = {"phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "gop_y": "Soạn văn bản tham mưu",
+KINDS = {"tom_tat": "Tóm tắt văn bản", "phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "gop_y": "Soạn văn bản tham mưu",
          "tong_hop": "Tổng hợp báo cáo"}
 
 
@@ -22,7 +22,7 @@ class Task(Base):
     """Một tác vụ dài, xử lý theo kế hoạch nhiều bước; tiến trình từng bước hiển thị cho người dùng."""
     __tablename__ = "agt_task"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
-    kind: Mapped[str] = mapped_column(String(24), index=True)          # phan_tich | soan_thao | tong_hop
+    kind: Mapped[str] = mapped_column(String(24), index=True)          # tom_tat | phan_tich | soan_thao | tong_hop
     title: Mapped[str] = mapped_column(String(300))
     owner_sub: Mapped[str] = mapped_column(String(128), index=True)
     owner: Mapped[dict] = mapped_column(JSON, default=dict)            # UserCtx: tác vụ nền gọi dịch vụ với đúng quyền

@@ -108,6 +108,19 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
         return {"de_cap": True, "nhan_dinh": "Văn bản có nội dung liên quan tới tiêu chí.", "muc_do": "cao",
                 "trich_dan": [first.strip("-*0123456789. ")[:200], "Câu trích dẫn bịa không hề có trong văn bản gốc."],
                 "de_xuat": "Đề nghị rà soát quy định hiện hành của đơn vị."}
+    # ---- 1.5.0: tóm tắt văn bản chuyên sâu
+    if task == "tom-tat-phan":
+        body = user.split("NỘI DUNG:\n", 1)[-1]
+        lines = [ln.strip("-#*0123456789. ").strip() for ln in body.splitlines() if len(ln.strip()) > 20]
+        return {"noi_dung": lines[:3] + ["Ý bịa có số liệu 777 không có trong văn bản."],
+                "yeu_cau": [ln for ln in lines if "chủ trì" in ln or "phải" in ln][:2]}
+    if task == "tom-tat-tong":
+        notes = [ln[2:] for ln in user.splitlines() if ln.startswith("- ")]
+        return ("# Tiêu đề mô hình tự thêm\n\nKế hoạch quy định việc cấp phát chứng thư số cho cán bộ.\n\n"
+                "### Nhiệm vụ, giải pháp\n" + "\n".join(f"- {x}" for x in notes[:4])
+                + "\n- Tổng số 123456 thiết bị được cấp phát.")
+    if task == "tom-tat-nganh":
+        return "Văn bản liên quan trực tiếp đến công tác chứng thực số: cấp phát chứng thư số và quản lý thiết bị USB Token."
     if task == "soan-dan-y":
         n = len(re.findall(r"^\d+\. ", user.split("CÁC PHẦN CỦA MẪU:")[-1].split("CĂN CỨ:")[0], re.M))
         labels = re.findall(r"^\[(S\d+)\]", user, re.M)

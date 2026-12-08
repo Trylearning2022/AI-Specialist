@@ -34,7 +34,7 @@ S = get_settings()
 MODES = ["tu_dong", *PIPELINES.keys()]
 ROUTE_LABEL = {"tra_cuu": "Tra cứu tài liệu", "chinh_xac": "Tra cứu chính xác", "ho_tro": "Hỗ trợ kỹ thuật",
                "tim_tai_lieu": "Tìm tài liệu", "chao_hoi": "Trò chuyện", "tong_hop": "Tổng hợp báo cáo",
-               "phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "tac_tu": "Trợ lý nhiều bước",
+               "tom_tat": "Tóm tắt văn bản", "phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "tac_tu": "Trợ lý nhiều bước",
                "bao_ve": "Bảo vệ an toàn thông tin", "lam_ro": "Làm rõ câu hỏi"}
 
 # ---------- Máy chủ MCP (công bố cùng danh mục công cụ) ----------
@@ -135,8 +135,8 @@ async def chat(req: ChatReq, user: UserCtx = Depends(current_user)):
         raise HTTPException(400, f"Chế độ không hợp lệ. Hợp lệ: {', '.join(MODES)}")
     if req.mode == "tac_tu" and not os.getenv("ENABLE_AGENT", "true").lower() == "true":
         raise HTTPException(403, "Chế độ trợ lý nhiều bước đang tắt")
-    if len(req.message) > 8000 and not req.attachments and req.mode not in ("tu_dong", "phan_tich"):
-        raise HTTPException(422, "Câu hỏi quá dài (tối đa 8.000 ký tự); văn bản dài hãy dùng chức năng phân tích")
+    if len(req.message) > 8000 and not req.attachments and req.mode not in ("tu_dong", "phan_tich", "tom_tat"):
+        raise HTTPException(422, "Câu hỏi quá dài (tối đa 8.000 ký tự); văn bản dài hãy dùng chức năng tóm tắt, phân tích")
     hit = guard_check(req.message)
     question = req.message
     clarified = req.clarify is not None

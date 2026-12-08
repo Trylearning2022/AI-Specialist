@@ -11,9 +11,11 @@ from aicommon.config import get_settings
 from aicommon.db import init_db, session, utcnow
 from aicommon.internal import ServiceError, SyncSvc
 from aicommon.markdown import split_frontmatter
+from aicommon.guard import stamp_level
 from aicommon.queue import celery_app
-from aicommon.security import UserCtx
+from aicommon.security import DO_MAT, UserCtx
 
+from . import hanh_chinh
 from .cleaning import clean_markdown, minhash, minhash_from, quality
 from .convert import convert
 from .metadata import extract
@@ -42,19 +44,32 @@ def process_job(job_id: str):
         path, fname, user_meta = job.original_path, job.filename, dict(job.meta or {})
     try:
         data = Path(path).read_bytes() if path else b""
+        keep: dict = {}
         if user_meta.pop("_markdown_input", False):
             with session() as s:
                 kind, md, ocr, warns = "md", s.get(Job, job_id).markdown, False, []
         else:
-            kind, md, ocr, warns = convert(data, fname)
+            kind, md, ocr, warns = convert(data, fname, keep)
+        # nạp hàng loạt kho văn bản (tools.import_archive): chỉ trích metadata bằng quy tắc, không gọi mô hình
+        use_llm = not user_meta.pop("_chi_quy_tac", False)
         fm, md, _ = split_frontmatter(md)  # frontmatter có sẵn (tệp .md chuẩn) được giữ làm metadata
+        # thể thức hành chính (Kính gửi, V/v, Nơi nhận, người ký, ký hiệu "M") – đọc trên .docx trước khi làm sạch
+        form = hanh_chinh.from_docx(keep["docx"]) if keep.get("docx") else hanh_chinh.from_text(md)
         md, w2, stats = clean_markdown(md)
         warns += w2
-        meta = extract(md)
+        meta = extract(md, use_llm=use_llm)
+        meta.update({k: v for k, v in form.items() if k != "do_mat" and v not in (None, "", [])})
         meta.update({k: v for k, v in fm.items() if v not in (None, "", [])})
         meta.update({k: v for k, v in user_meta.items() if v not in (None, "", [])})  # người nạp quyết định độ mật, đơn vị
         meta = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in meta.items()}
         meta["do_mat"] = int(meta.get("do_mat", 0) or 0)
+        # độ mật nhận ra trên văn bản (dấu MẬT/TỐI MẬT, ký hiệu "M" trong khối Nơi nhận) cao hơn mức khai báo → nâng lên
+        found = max(int(form.get("do_mat", 0)), stamp_level(md[:4000] + "\n" + md[-4000:]))
+        if found > meta["do_mat"]:
+            warns.append(f"Văn bản mang ký hiệu độ mật “{DO_MAT.get(found, found)}”"
+                         + (" (chữ M trong khối Nơi nhận)" if form.get("do_mat") else "")
+                         + f" – độ mật đã được nâng từ “{DO_MAT.get(meta['do_mat'])}” lên “{DO_MAT.get(found)}”.")
+            meta["do_mat"] = found
         q = quality(md, ocr, warns)
         q["thong_ke"] = stats
         # phát hiện gần trùng với tài liệu đã có
