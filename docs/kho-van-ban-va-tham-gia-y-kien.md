@@ -1,4 +1,4 @@
-# KHAI THÁC KHO VĂN BẢN ĐÃ BAN HÀNH VÀ THAM GIA Ý KIẾN DỰ THẢO (phiên bản 1.4.1)
+# KHAI THÁC KHO VĂN BẢN ĐÃ BAN HÀNH VÀ THAM GIA Ý KIẾN DỰ THẢO (phiên bản 1.5.0)
 
 ## Danh mục chữ viết tắt
 

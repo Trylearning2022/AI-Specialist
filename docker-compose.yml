@@ -81,7 +81,7 @@ x-app-env: &app-env
   TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
 
 x-app: &app
-  image: ${IMG_APP:-ai-local/backend:1.4.6}
+  image: ${IMG_APP:-ai-local/backend:1.5.0}
   build: { context: ., dockerfile: backend/Dockerfile, args: { INSTALL_LIBREOFFICE: "${INSTALL_LIBREOFFICE:-0}", PIP_OFFLINE: "${PIP_OFFLINE:-0}" } }
   restart: unless-stopped
   environment: *app-env
@@ -152,7 +152,7 @@ services:
     depends_on: { postgres: { condition: service_healthy } }
 
   portal:
-    image: ${IMG_PORTAL:-ai-local/portal:1.4.6}
+    image: ${IMG_PORTAL:-ai-local/portal:1.5.0}
     build: { context: ., dockerfile: frontend/Dockerfile }
     restart: unless-stopped
     networks: [app]

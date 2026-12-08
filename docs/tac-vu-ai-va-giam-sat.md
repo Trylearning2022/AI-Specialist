@@ -1,4 +1,4 @@
-# Tác vụ AI, hỏi lại, bảo vệ ATTT, giám định dữ liệu và giám sát (bản 1.3.0)
+# Tác vụ AI, hỏi lại, bảo vệ ATTT, giám định dữ liệu và giám sát (bản 1.3.0, cập nhật 1.5.0)
 
 Tài liệu này hướng dẫn sử dụng, tinh chỉnh các chức năng bổ sung ở bản 1.3.0. Tham số cấu hình nằm trong
 `backend/aicommon/config.py` (biến môi trường cùng tên viết HOA); các chỗ có thể điều chỉnh được đánh dấu

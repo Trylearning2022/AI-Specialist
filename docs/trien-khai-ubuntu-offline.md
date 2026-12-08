@@ -382,9 +382,15 @@ Nếu thời gian chờ ước tính trên 60 giây: giảm `CTX_BUDGET_SOURCES`
 
 ```bash
 docker compose --profile tools run --rm tools python -m tools.seed /kb-nganh       # Luật Cơ yếu, Luật An ninh mạng 2025
-docker compose --profile tools run --rm -v /du-lieu/van-ban-di:/van-ban-di:ro tools \
-  python -m tools.import_archive /van-ban-di                                       # kho văn bản đã ban hành
+# Kho văn bản tham mưu (1.5.0): thư mục <cơ quan nhận/gửi>/<chủ đề>/<tệp .docx .doc>; chạy --thu trước để xem danh sách
+docker compose --profile tools run --rm -v /du-lieu/kho-van-ban:/kho:ro tools python -m tools.import_archive /kho --thu
+docker compose --profile tools run --rm -v /du-lieu/kho-van-ban:/kho:ro tools python -m tools.import_archive /kho --duyet
+# báo cáo CSV nằm trên volume dữ liệu – lệnh lấy ra máy chủ được in ở cuối lần chạy
 ```
+
+Sau khi nạp, thẻ tri thức được trích dần khi hệ thống rảnh (mỗi `CARD_INTERVAL_MIN` phút, tối đa `CARD_BATCH` văn bản;
+CPU khoảng 30–60 giây/văn bản). Theo dõi, rà soát tại tiện ích **Kho văn bản tham mưu**; chi tiết:
+`docs/kho-van-ban-va-tham-gia-y-kien.md` mục 1.1, 1.3.
 
 Đăng nhập lần đầu bằng `quantri`, mật khẩu tạm `KC_INIT_ADMIN_PASSWORD` trong `.env`. Hệ thống bắt buộc đổi mật khẩu và cài OTP. Tạo người dùng, vai trò, nhóm đơn vị tại `https://<AI_HOST>/auth/admin/`.
 
