@@ -27,13 +27,13 @@
     </table>
     <p v-if="!docs.length" class="empty">Không có tài liệu phù hợp.</p>
   </div>
-  <div v-if="cur" class="card"><div class="row"><h3 class="grow">{{ cur.title }}</h3><button class="icon-btn" title="Đóng" @click="cur = null"><Icon name="x" /></button></div>
+  <div v-if="cur" class="card doc-open"><div class="row"><h3 class="grow">{{ cur.title }}</h3><button class="icon-btn" title="Đóng" @click="cur = null"><Icon name="x" /></button></div>
     <div class="md preview" v-html="render(curMd)" /></div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { has } from '../auth'
@@ -48,7 +48,11 @@ onMounted(async () => {
   await load()
   // liên kết từ báo cáo, công văn (tiền lệ trong kho văn bản đã ban hành): /tai-lieu?xem=<doc_id>
   const id = route.query.xem
-  if (id) view(docs.value.find((d) => d.doc_id === id) || { doc_id: String(id), title: String(id) })
+  if (id) {
+    await view(docs.value.find((d) => d.doc_id === id) || { doc_id: String(id), title: String(id) })
+    await nextTick()
+    document.querySelector('.doc-open')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 })
 async function load() { docs.value = await api.get('/ingest/documents', { q: q.value, loai: loai.value, track: track.value }) }
 async function view(d) { cur.value = d; curMd.value = (await api.get(`/ingest/documents/${d.doc_id}/markdown`)).replace(/^---[\s\S]*?\n---\n/, '') }

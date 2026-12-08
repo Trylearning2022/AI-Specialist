@@ -19,6 +19,7 @@ export const LOAI = {
   quyet_dinh: 'Quyết định', thong_tu: 'Thông tư', nghi_dinh: 'Nghị định', quy_dinh: 'Quy định',
   huong_dan: 'Hướng dẫn', ke_hoach: 'Kế hoạch', bao_cao: 'Báo cáo', cong_van: 'Công văn', to_trinh: 'Tờ trình',
   bien_ban: 'Biên bản', su_co: 'Sự cố', tai_lieu_ky_thuat: 'Tài liệu kỹ thuật', luat: 'Luật', phap_lenh: 'Pháp lệnh', khac: 'Khác',
+  thong_bao: 'Thông báo', chi_thi: 'Chỉ thị', nghi_quyet: 'Nghị quyết',
 }
 export const STATUS = {
   moi: 'Mới', dang_xu_ly: 'Đang xử lý', cho_duyet: 'Chờ duyệt', cho_duyet_cap_2: 'Chờ duyệt cấp 2', dang_duyet: 'Đang ghi vào kho',

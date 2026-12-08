@@ -16,6 +16,7 @@ const routes = [
   { path: '/nap-du-lieu', component: () => import('./views/IngestView.vue'), meta: { title: 'Nạp dữ liệu' } },
   { path: '/kiem-duyet/:id', component: () => import('./views/ReviewView.vue'), meta: { title: 'Kiểm duyệt', roles: ['reviewer', 'admin'] } },
   { path: '/tai-lieu', component: () => import('./views/DocumentsView.vue'), meta: { title: 'Danh mục tài liệu' } },
+  { path: '/kho-van-ban', component: () => import('./views/KnowledgeView.vue'), meta: { title: 'Kho văn bản tham mưu' } },
   { path: '/quan-tri', component: () => import('./views/AdminView.vue'), meta: { title: 'Quản trị', roles: ['reviewer', 'admin'] } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

@@ -109,7 +109,15 @@ trước; trước mỗi lượt gọi mô hình vẫn nhường hỏi đáp tr�
 30–60 giây/văn bản: 1.000 văn bản ≈ 10–17 giờ chạy rải rác. Văn bản dài hơn `CARD_MAX_TOKENS` (6.000) chỉ đọc phần đầu.
 Văn bản có phiên bản mới → thẻ tự trích lại (trừ thẻ cán bộ đã sửa); văn bản bị thu hồi → thẻ bị xóa.
 
-**Cán bộ rà soát** (vai trò kiểm duyệt, quản trị) qua API `/api/agent/cards…` (màn hình ở giai đoạn 5):
+**Màn hình Kho văn bản tham mưu** (tiện ích *Kho văn bản tham mưu*, `/kho-van-ban`): mọi người dùng xem thẻ trong phạm vi
+quyền (lọc theo cơ quan, chủ đề, loại, trạng thái, từ khóa; mở toàn văn, xem tệp gốc); cán bộ kiểm duyệt, quản trị thấy
+tiến độ trích thẻ, bấm **Trích thẻ ngay**, **Sửa thẻ** (câu trích được đối chiếu nguyên văn khi lưu), **Không dùng làm
+tiền lệ**, **Trích lại**; thẻ **Bộ văn phong**: xem mẫu câu theo loại văn bản, bỏ chọn để ẩn mẫu không phù hợp, ghi chú,
+thống kê lại. Màn hình **duyệt ý kiến** tham gia dự thảo hiển thị tiền lệ của từng ý (liên kết mở toàn văn, quan điểm,
+kiến nghị kèm nguyên văn), đánh dấu **Nhất quán / Khác quan điểm đã nêu** kèm lý do; kết quả phân tích, tham gia ý kiến
+có thẻ **Tiền lệ của đơn vị**.
+
+API tương ứng (`/api/agent/…`):
 
 | Thao tác | API |
 |---|---|

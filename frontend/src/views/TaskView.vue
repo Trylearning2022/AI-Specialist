@@ -130,6 +130,22 @@
               <tr v-for="d in a.deadlines" :key="d.cau"><td><b>{{ d.moc.join(', ') }}</b></td><td>{{ d.cau }}</td><td class="muted small">{{ d.vi_tri }}</td></tr></table>
           </div>
 
+          <!-- Tiền lệ của đơn vị (1.5.0) -->
+          <div v-if="tab === 'tien-le'" class="issues">
+            <p class="muted small">Quan điểm, kiến nghị đơn vị đã nêu trong văn bản đã ban hành – dùng để nhất quán quan điểm, không phải căn cứ pháp lý.</p>
+            <div v-for="p in prec" :key="p.doc_id" class="issue">
+              <a :href="p.link || '/tai-lieu?xem=' + p.doc_id" target="_blank" rel="noopener"><b>{{ p.ten || p.title }}</b></a>
+              <div v-if="p.ten_tep" class="muted small"><Icon name="folder" :size="12" /> {{ [p.thu_muc, p.ten_tep].filter(Boolean).join(' / ') }}</div>
+              <ul class="small"><li v-for="(it, j) in p.items || []" :key="j">
+                <b>{{ it.loai === 'quan_diem' ? 'Quan điểm' : 'Kiến nghị' }}:</b> {{ it.y }}
+                <blockquote v-if="it.kiem_chung && it.trich">“{{ it.trich }}”</blockquote></li></ul>
+              <p v-if="!(p.items || []).length" class="muted small">Văn bản chưa có thẻ tri thức – đã dùng đoạn văn liên quan.</p>
+              <div v-for="m in (a.muc || []).filter((x) => (x.tien_le || []).some((t) => t.doc_id === p.doc_id))" :key="m.id"
+                   class="muted small"><Icon :name="m.lech_tien_le ? 'alert' : 'check'" :size="12" /> Ý kiến tại {{ m.vi_tri }}:
+                {{ m.lech_tien_le ? 'khác quan điểm đã nêu – ' + m.lech_tien_le : 'nhất quán' }}</div>
+            </div>
+          </div>
+
           <!-- Phân tích: đối chiếu cơ sở tri thức -->
           <div v-if="tab === 'doi-chieu'" class="card">
             <h3>Văn bản được viện dẫn</h3>
@@ -184,6 +200,13 @@ const outline = ref([])
 const SEV = [{ id: '', label: 'Tất cả' }, { id: 'cao', label: 'Cao' }, { id: 'trung_binh', label: 'Trung bình' }, { id: 'thap', label: 'Thấp' }]
 const SEVL = { cao: 'Mức độ cao', trung_binh: 'Trung bình', thap: 'Thấp' }
 
+// 1.5.0: tiền lệ của đơn vị đã dùng (phân tích: bước nhận định; tham gia ý kiến: tiền lệ chung và theo từng ý)
+const prec = computed(() => {
+  const all = [...(a.value.tien_le || [])]
+  for (const m of a.value.muc || []) for (const p of m.tien_le || []) if (!all.some((x) => x.doc_id === p.doc_id)) all.push(p)
+  return all.filter((p) => p.doc_id)
+})
+const precTab = computed(() => (prec.value.length ? [{ id: 'tien-le', label: 'Tiền lệ của đơn vị', n: prec.value.length }] : []))
 const tabs = computed(() => {
   const k = t.value?.kind
   if (k === 'tom_tat') {
@@ -194,9 +217,10 @@ const tabs = computed(() => {
     const yes = (a.value.results || []).filter((r) => r.de_cap)
     return [{ id: 'kq', label: 'Báo cáo phân tích' }, { id: 'van-de', label: 'Vấn đề theo tiêu chí', n: yes.length },
       { id: 'nhiem-vu', label: 'Nhiệm vụ, thời hạn', n: (a.value.assignments?.length || 0) + (a.value.deadlines?.length || 0) },
-      { id: 'doi-chieu', label: 'Đối chiếu cơ sở tri thức', n: a.value.refs?.length }]
+      { id: 'doi-chieu', label: 'Đối chiếu cơ sở tri thức', n: a.value.refs?.length }, ...precTab.value]
   }
-  if (isGopY.value) return [{ id: 'kq', label: 'Công văn tham gia ý kiến' }, { id: 'y-kien', label: 'Ý kiến', n: (a.value.muc || []).filter((x) => x.chon !== false).length }]
+  if (isGopY.value) return [{ id: 'kq', label: 'Công văn tham gia ý kiến' }, { id: 'y-kien', label: 'Ý kiến', n: (a.value.muc || []).filter((x) => x.chon !== false).length },
+    ...precTab.value]
   if (k === 'soan_thao') return [{ id: 'kq', label: 'Dự thảo' }, { id: 'can-cu', label: 'Căn cứ', n: a.value.sources?.length }]
   return [{ id: 'kq', label: 'Báo cáo tổng hợp' }, { id: 'so-lieu', label: 'Bảng số liệu', n: a.value.table?.length }]
 })

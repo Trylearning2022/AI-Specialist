@@ -13,6 +13,8 @@
       <button v-for="k in kinds" :key="k.id" :class="{ on: filter === k.id }" @click="filter = k.id">{{ k.ten }}
         <span class="seg-n">{{ k.n }}</span></button>
     </div><span class="grow" /><span class="muted small">Đã chọn {{ chosen }}/{{ g.muc.length }}</span></div>
+    <p v-if="lech" class="warnbox small"><Icon name="alert" :size="14" /> {{ lech }} ý kiến khác quan điểm đơn vị đã nêu trước đây –
+      đề nghị đồng chí xem lý do và tiền lệ kèm theo trước khi xác nhận.</p>
 
     <div v-for="m in shown" :key="m.id" :class="['gy-item', m.muc_do, { off: !m.chon }]">
       <div class="row">
@@ -28,6 +30,16 @@
       <input v-model="m.can_cu" class="field" placeholder="Căn cứ (điều, khoản)" />
       <div v-if="m.nguon_tra_cuu?.length" class="muted small"><Icon name="scale" :size="12" /> Tra cứu:
         {{ m.nguon_tra_cuu.map((x) => [x.vi_tri, x.so_hieu || x.title].filter(Boolean).join(' ')).join('; ') }}</div>
+      <!-- 1.5.0: tiền lệ của đơn vị cho đoạn này; ý kiến khác quan điểm đã nêu được làm nổi bật -->
+      <div v-if="m.tien_le?.length" :class="['gy-tl', { lech: m.lech_tien_le }]">
+        <div class="row small"><Icon name="book" :size="12" /> <span>Tiền lệ:</span>
+          <a :href="m.tien_le[0].link || '/tai-lieu?xem=' + m.tien_le[0].doc_id" target="_blank" rel="noopener">{{ m.tien_le[0].ten || m.tien_le[0].title }}</a>
+          <span v-if="m.lech_tien_le" class="tag err"><Icon name="alert" :size="11" /> Khác quan điểm đã nêu</span>
+          <span v-else class="tag ok">Nhất quán</span></div>
+        <div v-if="m.lech_tien_le" class="small"><b>Lý do khác:</b> {{ m.lech_tien_le }}</div>
+        <ul class="small muted"><li v-for="(it, j) in m.tien_le[0].items || []" :key="j">
+          {{ it.loai === 'quan_diem' ? 'Quan điểm' : 'Kiến nghị' }}: {{ it.y }}<i v-if="it.kiem_chung && it.trich"> – “{{ it.trich }}”</i></li></ul>
+      </div>
     </div>
     <p v-if="!shown.length" class="empty">Không có ý kiến ở khía cạnh này.</p>
     <button class="btn ghost sm" @click="add"><Icon name="plus" :size="14" /> Thêm ý kiến</button>
@@ -39,8 +51,10 @@
     <button class="btn ghost sm" @click="g.kien_nghi.push('')"><Icon name="plus" :size="14" /> Thêm kiến nghị</button>
 
     <details v-if="payload.tien_le?.length" class="gy-prec"><summary>Ý kiến đơn vị đã tham gia trước đây ({{ payload.tien_le.length }})</summary>
-      <div v-for="p in payload.tien_le" :key="p.so_hieu + p.title" class="src"><b>{{ p.so_hieu || p.title }}</b>
-        <span class="muted small">{{ p.title }}</span><div class="muted small clamp">{{ p.trich }}</div></div>
+      <div v-for="p in payload.tien_le" :key="(p.doc_id || p.so_hieu) + p.title" class="src">
+        <a v-if="p.doc_id" :href="p.link || '/tai-lieu?xem=' + p.doc_id" target="_blank" rel="noopener"><b>{{ p.ten || p.title }}</b></a>
+        <b v-else>{{ p.so_hieu || p.title }}</b>
+        <span v-if="p.ten_tep" class="muted small"> – tệp “{{ p.ten_tep }}”</span><div class="muted small clamp">{{ p.trich }}</div></div>
     </details>
   </div>
 </template>
@@ -63,6 +77,7 @@ const kinds = computed(() => [{ id: '', ten: 'Tất cả', n: g.muc.length },
   ...Object.keys(NAME).filter((k) => g.muc.some((m) => m.khia_canh === k)).map((k) => ({ id: k, ten: NAME[k], n: g.muc.filter((m) => m.khia_canh === k).length }))])
 const shown = computed(() => g.muc.filter((m) => !filter.value || m.khia_canh === filter.value))
 const chosen = computed(() => g.muc.filter((m) => m.chon).length)
+const lech = computed(() => g.muc.filter((m) => m.chon && m.lech_tien_le).length)
 
 function add() {
   g.muc.push({ id: 'u' + Date.now(), khia_canh: filter.value || 'khac', vi_tri: '', trich: '', nhan_xet: '', de_nghi_sua: '',
@@ -86,6 +101,9 @@ async function submit() {
 .gy-item.off { opacity: .5 }
 .gy-pos { max-width: 16rem; font-size: .85rem }
 .gy-prec { margin-top: 1rem }
+.gy-tl { background: var(--surface-2); border-radius: 6px; padding: .35rem .6rem; border-left: 3px solid var(--ok, #2e7d32) }
+.gy-tl.lech { border-left-color: var(--err, #c0392b) }
+.gy-tl ul { margin: .25rem 0 0 1rem; padding: 0 }
 h4 { margin: 1rem 0 .4rem }
 blockquote { margin: 0; padding: .3rem .6rem; border-left: 3px solid var(--border); color: var(--muted) }
 </style>

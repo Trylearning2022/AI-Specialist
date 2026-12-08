@@ -632,7 +632,14 @@ def cards_list(status: str = "", co_quan: str = "", chu_de: str = "", loai: str 
     with session() as s:
         stmt = _card_filter(select(K), status, co_quan, chu_de, loai, q).order_by(K.ngay_ban_hanh.desc(), K.doc_id)
         rows = [c for c in s.scalars(stmt) if can_access(user, c.do_mat, c.don_vi)]
-        return {"total": len(rows), "items": [card_out(c, full=False) for c in rows[offset:offset + min(limit, 500)]]}
+        # danh sách cơ quan, chủ đề, loại để giao diện dựng bộ lọc (chỉ trong phạm vi người dùng được xem)
+        facet_rows = s.execute(_card_filter(select(K.co_quan_lien_quan, K.chu_de, K.loai, K.do_mat, K.don_vi), "", "", "", "", "")).all()
+        vis = [r for r in facet_rows if can_access(user, r.do_mat, r.don_vi)]
+        facets = {"co_quan": sorted({r.co_quan_lien_quan for r in vis if r.co_quan_lien_quan}),
+                  "chu_de": sorted({r.chu_de for r in vis if r.chu_de and (not co_quan or r.co_quan_lien_quan == co_quan)}),
+                  "loai": sorted({r.loai for r in vis if r.loai})}
+        return {"total": len(rows), "facets": facets,
+                "items": [card_out(c, full=False) for c in rows[offset:offset + min(limit, 500)]]}
 
 
 @app.get("/cards/stats")

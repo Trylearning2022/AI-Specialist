@@ -15,6 +15,8 @@ export const EXTENSIONS = [
     desc: 'Theo dõi tiến trình từng bước các tác vụ đang chạy, xem lại kết quả, chạy lại tác vụ lỗi.' },
   { id: 'van-ban', path: '/chinh-xac', icon: 'scale', name: 'Văn bản chuẩn', group: 'Tra cứu',
     desc: 'Đọc nguyên văn quy định, quyết định đã duyệt hai cấp; mục lục, lịch sử phiên bản, so sánh thay đổi.' },
+  { id: 'kho-van-ban', path: '/kho-van-ban', icon: 'book', name: 'Kho văn bản tham mưu', group: 'Tra cứu',
+    desc: 'Văn bản đơn vị đã ban hành theo cơ quan, chủ đề: quan điểm, kiến nghị đã nêu (tiền lệ) kèm nguyên văn; bộ văn phong theo loại văn bản.' },
   { id: 'tai-lieu', path: '/tai-lieu', icon: 'folder', name: 'Danh mục tài liệu', group: 'Tra cứu',
     desc: 'Toàn bộ tài liệu đã nạp: lọc theo loại, luồng, độ mật; xem nội dung, thu hồi.' },
   { id: 'ho-tro', path: '/ho-tro', icon: 'ticket', name: 'Phiếu hỗ trợ kỹ thuật', group: 'Hỗ trợ',

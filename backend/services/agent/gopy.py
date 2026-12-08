@@ -463,7 +463,9 @@ def run(ctx: Ctx):
                 ykc = (cfg.get("y_kien_chung_co_gop_y") if items else cfg.get("y_kien_chung_nhat_tri")) or ""
                 kn = _recommendations(ctx, st["ten"], items, prec)
                 payload = {"y_kien_chung": ykc.format(don_vi=don_vi), "muc": items, "kien_nghi": kn,
-                           "tien_le": [{"title": p.get("title"), "so_hieu": p.get("so_hieu"), "trich": p["text"][:500]} for p in prec]}
+                           "tien_le": [{"title": p.get("title"), "so_hieu": p.get("so_hieu"), "trich": p["text"][:500],
+                                        "ten": p.get("ten"), "doc_id": p.get("doc_id"), "link": p.get("link"),
+                                        "ten_tep": p.get("ten_tep")} for p in prec]}
                 h.out(f"{len(items)} ý kiến cụ thể · {len(kn)} kiến nghị")
             if inp.get("auto_confirm"):
                 ctx.save_state(final=payload)
