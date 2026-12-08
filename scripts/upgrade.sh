@@ -16,10 +16,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 B=$(realpath "${1:?Thiếu thư mục gói (bundle)}"); CA=${2:-}; MODELS=${3:-}
+if [ -n "$CA" ] && [ -d "$CA" ] && [ -z "$MODELS" ]; then MODELS=$CA; CA=""; fi   # gói không ký: tham số 2 là thư mục mô hình
 STAMP=$(date +%Y%m%d-%H%M%S)
 [ -f .env ] || { echo "Không thấy .env – đây không phải thư mục đã cài đặt. Cài mới: xem docs/trien-khai-ubuntu-offline.md"; exit 1; }
 [ -f "$B/source/ai-local.tar.gz" ] || { echo "Gói không có source/ai-local.tar.gz"; exit 1; }
-. scripts/lib-env.sh; load_env .env
+. scripts/lib-env.sh; load_env .env; no_root
 OLD_APP=$IMG_APP; OLD_PORTAL=$IMG_PORTAL
 NEW_APP=$( (tar xzf "$B/source/ai-local.tar.gz" -O ./.env.example 2>/dev/null || tar xzf "$B/source/ai-local.tar.gz" -O .env.example 2>/dev/null) \
   | awk -F= '/^IMG_APP=/{print $2}' || true)
@@ -33,7 +34,8 @@ if [ -f "$B/SHA256SUMS.p7s" ]; then
 else
   echo "CẢNH BÁO: gói không có chữ ký số."
 fi
-(cd "$B" && sha256sum --quiet -c SHA256SUMS) && echo "Mã băm: đạt."
+verify_sums "$B" || { echo "Mã băm: KHÔNG ĐẠT – dừng nâng cấp, hệ thống đang chạy không bị thay đổi."; exit 1; }
+echo "Mã băm: đạt."
 
 echo "== 2. Sao lưu"
 mkdir -p ../ai-local-ban-cu
@@ -99,7 +101,7 @@ Hoàn thành nâng cấp lên ${IMG_APP##*:}.
 Nếu cần QUAY LẠI bản ${OLD_APP##*:}:
   cd $ROOT && docker compose down
   tar xzf $SRC_BAK -C $ROOT            # khôi phục mã nguồn, .env, chứng thư của bản cũ
-  docker compose up -d                  # ảnh bản cũ ($OLD_APP) vẫn còn trên máy
+  docker compose up -d --no-build       # ảnh bản cũ ($OLD_APP) vẫn còn trên máy
   # Chỉ khi dữ liệu bị ảnh hưởng: khôi phục CSDL từ bản sao lưu mới nhất trong ./backups (mục 6.4 tài liệu triển khai)
 Sau khi vận hành ổn định vài ngày, xóa ảnh bản cũ để giải phóng dung lượng: docker image rm $OLD_APP $OLD_PORTAL
 EOF

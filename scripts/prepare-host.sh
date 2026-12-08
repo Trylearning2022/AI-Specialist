@@ -60,6 +60,22 @@ if systemctl is-enabled unattended-upgrades 2>/dev/null | grep -q enabled; then 
 oc=$(sysctl -n vm.overcommit_memory 2>/dev/null); [ "$oc" = 1 ] && ok "vm.overcommit_memory=1 (Redis)" || warn "vm.overcommit_memory=$oc – nên đặt 1 (Redis)"
 [ "$(systemctl get-default 2>/dev/null)" = graphical.target ] && warn "Đang khởi động vào giao diện đồ họa (tốn ~1–2 GB RAM, CPU nền) – tùy chọn: sudo systemctl set-default multi-user.target"
 
+# ---------------------------------------------------------------- cổng truy cập
+# Máy chủ dùng chung với ứng dụng khác (ví dụ Dify) đã chiếm 80/443 → chuyển AI Local sang 8443/8080.
+port_busy() { ss -ltnH "( sport = :$1 )" 2>/dev/null | grep -q .; }
+HTTPS_P=443; HTTP_P=80
+if ! docker ps -q --filter name=ai-local-nginx 2>/dev/null | grep -q .; then
+  if port_busy 443 || port_busy 80; then
+    HTTPS_P=8443; HTTP_P=8080
+    warn "Cổng 80/443 đã có ứng dụng khác sử dụng – AI Local dùng cổng ${HTTPS_P} (HTTPS), ${HTTP_P} (HTTP)"
+    port_busy $HTTPS_P && warn "Cổng $HTTPS_P cũng đang bận – sửa AI_HTTPS_PORT trong .env thủ công"
+    port_busy $HTTP_P && warn "Cổng $HTTP_P cũng đang bận – sửa AI_HTTP_PORT trong .env thủ công"
+  else ok "Cổng 80/443 còn trống"; fi
+fi
+AI_HOST_V=ai.noibo.local
+[ -n "$ENVF" ] && [ -f "$ENVF" ] && AI_HOST_V=$(sed -n 's/^AI_HOST=//p' "$ENVF" | tr -d '"\r' | tail -1)
+[ "$HTTPS_P" = 443 ] && PUB="https://${AI_HOST_V}" || PUB="https://${AI_HOST_V}:${HTTPS_P}"
+
 # ---------------------------------------------------------------- khuyến nghị tham số
 # Giải mã token trên CPU bị giới hạn bởi băng thông bộ nhớ, xử lý prompt bị giới hạn bởi số nhân:
 # dùng số NHÂN VẬT LÝ (không tính siêu phân luồng); embedding/reranker chạy xen kẽ với mô hình chính trong một
@@ -91,6 +107,9 @@ AGENT_YIELD_MAX_S=180
 AGENT_WORKERS=1
 HARDWARE_PROFILE=cpu
 QA_LLM_MODE=auto
+AI_HTTPS_PORT=$HTTPS_P
+AI_HTTP_PORT=$HTTP_P
+AI_PUBLIC_URL=$PUB
 EOF
 )
 echo "$REC" | sed 's/^/  /'

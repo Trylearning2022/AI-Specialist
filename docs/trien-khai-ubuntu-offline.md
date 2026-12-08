@@ -88,7 +88,8 @@ Toàn bộ script nằm trong thư mục `scripts/`, viết cho **bash** (Linux/
 | `install-docker-offline.sh` | Máy chủ | Lần đầu (máy chưa có Docker) | Kiểm tra mã băm. Chỉ cài gói `.deb` chưa có, không hạ cấp gói hệ điều hành. Cấu hình xoay vòng nhật ký, thêm người dùng vào nhóm `docker` | sudo |
 | `import-bundle.sh` | Máy chủ | Lần đầu (lúc nâng cấp được `upgrade.sh` gọi) | Xác thực chữ ký, mã băm, quét mã độc (nếu có ClamAV). Nạp ảnh container (`docker load`), chép mô hình vào `models/` | Nhóm docker |
 | `init.sh` | Máy chủ | Lần đầu (lúc nâng cấp được `upgrade.sh` gọi) | Sinh khóa bí mật cho các mục `__SINH_TU_DONG__`, sinh chứng thư TLS nội bộ nếu chưa có. Kiểm tra đủ mô hình, khởi động hệ thống, chờ sẵn sàng. **Chạy lại an toàn**: không đổi khóa, chứng thư đã có | Nhóm docker |
-| `gen-certs.sh` | Máy chủ | Được `init.sh` gọi khi chưa có chứng thư | Sinh CA nội bộ (`config/pki/ca.crt`) và chứng thư máy chủ cho `AI_HOST` | Người dùng |
+| `gen-certs.sh` | Máy chủ | Được `init.sh` gọi khi chưa có chứng thư | Sinh CA nội bộ (`config/pki/ca.crt`) và chứng thư máy chủ cho `AI_HOST` và các tên, địa chỉ IP bổ sung; giữ nguyên CA đã có | Người dùng |
+| `set-public-url.sh` | Máy chủ | Khi đổi địa chỉ truy cập (tên miền, IP trong LAN, cổng) | Ghi `AI_PUBLIC_URL`, cấp lại chứng thư máy chủ có đủ tên/IP, cập nhật client `portal` trong Keycloak, khởi động lại dịch vụ liên quan | Nhóm docker |
 | `smoke-test.sh` | Máy chủ | Sau triển khai, nâng cấp | Kiểm tra dịch vụ, gọi thử mô hình, embedding. Đo tốc độ xử lý ngữ cảnh, tốc độ sinh, thời gian chờ ước tính | Nhóm docker |
 | `backup.sh` | Máy chủ | Hằng ngày (cron); trước nâng cấp | Sao lưu CSDL PostgreSQL, snapshot Qdrant, kho văn bản chuẩn (git bundle), dữ liệu tài liệu, kèm `SHA256SUMS` | Nhóm docker |
 | `upgrade.sh` | Máy chủ | Khi nâng cấp phiên bản | Kiểm tra gói, sao lưu, lưu bản mã nguồn cũ, cập nhật mã nguồn (giữ `.env`, chứng thư, mô hình), bổ sung tham số mới, chuyển thẻ ảnh, nạp ảnh, khởi động lại, kiểm tra. Cuối cùng in cách quay lại bản cũ | Nhóm docker |
@@ -319,20 +320,24 @@ Các việc cần làm thủ công:
   ```
 - **Tùy chọn**: `sudo systemctl set-default multi-user.target` (khởi động không giao diện đồ họa, tiết kiệm 1–2 GB RAM).
 
-**7.5. Nạp ảnh container và mô hình** (gói không ký số thì để trống tham số thứ 2):
+**7.5. Nạp ảnh container và mô hình** (gói không ký số thì để trống tham số thứ 2; từ 1.4.4 bản sửa, có thể bỏ hẳn tham số thứ 2):
 
 ```bash
 scripts/import-bundle.sh ~/chuyen-giao/bundle "" ~/chuyen-giao/gguf
-ls -lh models/
+ls -lh models/          # phải có 3 tệp .gguf
 ```
+
+Máy chủ đã có Docker (dùng chung với ứng dụng khác) thì không cần chép thư mục `bundle/docker-debs/`; script tự bỏ qua phần đối chiếu bộ cài Docker. Bất kỳ tệp nào khác sai hoặc thiếu mã băm, script dừng, không nạp ảnh.
 
 **7.6. Cấu hình `.env`:**
 
 ```bash
 cp .env.example .env
-scripts/prepare-host.sh --env .env      # tự ghi tham số CPU/RAM theo phần cứng thực tế
+scripts/prepare-host.sh --env .env      # tự ghi tham số CPU/RAM và cổng truy cập theo máy chủ thực tế
 nano .env
 ```
+
+Máy chủ đã có ứng dụng khác chiếm cổng 80/443 (ví dụ Dify), `prepare-host.sh` tự chuyển AI Local sang cổng 8443 (HTTPS), 8080 (HTTP) và ghi `AI_PUBLIC_URL=https://<tên miền>:8443`. Người dùng truy cập theo địa chỉ có kèm `:8443`. Có thể tự đặt cổng khác bằng `AI_HTTPS_PORT`, `AI_HTTP_PORT` trong `.env`, khi đó sửa `AI_PUBLIC_URL` cho khớp.
 
 **Bảng 5. Phân bổ tài nguyên dự kiến trên máy chủ 20 nhân, 116 GB RAM**
 
@@ -505,6 +510,20 @@ Quy trình khôi phục nên được **diễn tập trên máy thử nghiệm**
 
 ## 9. Vận hành
 
+- **Truy cập từ máy trạm trong mạng LAN bằng địa chỉ IP** của máy chủ (ví dụ `192.168.1.50`):
+  ```bash
+  ip -4 addr show | grep inet                                   # xem IP máy chủ
+  bash scripts/set-public-url.sh https://192.168.1.50 ai.noibo.local
+  sudo ufw allow 443/tcp                                        # nếu tường lửa bật
+  ```
+  Tham số đầu là địa chỉ chính người dùng gõ vào trình duyệt; các tham số sau là tên, IP được chấp nhận thêm. Máy chủ cần IP tĩnh. Máy trạm cài `config/pki/ca.crt` vào kho tin cậy (chỉ một lần, CA không đổi khi cấp lại chứng thư máy chủ).
+- **Truy cập qua HTTP bằng IP** (không mã hóa, chỉ dùng trong mạng nội bộ cách ly, từ bản 1.4.5):
+  ```bash
+  bash scripts/set-public-url.sh http://192.168.1.50
+  sudo ufw allow 80/tcp
+  ```
+  Script đặt `AI_HTTP_MODE=serve` (cổng 80 phục vụ trực tiếp thay vì chuyển sang HTTPS), tắt yêu cầu PKCE của client `portal` và đặt `sslRequired=none` cho realm `ai` (trình duyệt chỉ hỗ trợ PKCE trên HTTPS). Mật khẩu, token và nội dung văn bản truyền dạng rõ trên mạng LAN. Quay lại HTTPS: `bash scripts/set-public-url.sh https://192.168.1.50`.
+
 - **Khởi động lại máy chủ**: hệ thống tự chạy lại (Docker là dịch vụ hệ thống, container có chính sách `restart: unless-stopped`). Mô hình mất vài phút để nạp vào RAM.
 - **Dừng / chạy / nhật ký** (tại `/opt/ai-local`): `docker compose stop` · `docker compose up -d` · `docker compose logs --tail=100 <dịch vụ>`. Trên giao diện: Quản trị › Giám sát.
 - **Sao lưu hằng ngày** (01:30):
@@ -519,6 +538,14 @@ Quy trình khôi phục nên được **diễn tập trên máy thử nghiệm**
 
 | Hiện tượng | Nguyên nhân | Xử lý |
 |---|---|---|
+| `docker compose up` báo `ERROR ... load metadata for docker.io/library/python...` / `node...` | Ảnh phiên bản mới chưa được nạp (thường do `import-bundle.sh` dừng giữa chừng), Compose chuyển sang build và cần Internet | Nạp ảnh: `for f in <bundle>/images/*.tar; do docker load -i "$f"; done`, kiểm tra `docker images \| grep ai-local`; các script dùng `up -d --no-build` |
+| `set-public-url.sh` báo `Connect to localhost:8080 ... failed` | Keycloak chưa chạy hoặc đang khởi động | Bản sửa khởi động lại trước, chờ Keycloak rồi mới cập nhật; bản cũ: `docker compose up -d --no-build`, chờ 1–2 phút, chạy lại script |
+| `upgrade.sh`/`backup.sh` báo `tar: /out/appdata.tgz: Cannot write: Broken pipe` | Container chạy bằng uid 10001 không ghi được vào thư mục sao lưu của máy chủ (container bỏ mọi đặc quyền, bản ≤ 1.4.5) | Bản sửa nén qua stdout, tệp do máy chủ ghi. Sửa tạm: `sed -i 's#^docker compose run --rm --no-deps.*appdata.*#docker compose run --rm --no-deps -T ingest tar czf - -C /data . > "$D/appdata.tgz"#' scripts/backup.sh` |
+| `wheels/...whl: No such file or directory` khi kiểm tra gói | Không chép thư mục `wheels/` sang máy chủ | Không ảnh hưởng: ảnh container đã chứa đủ gói Python; bản sửa tự bỏ qua |
+| Chạy script bằng `sudo`, sau đó lỗi quyền ghi | Tệp trong `ai-local` thuộc quyền root | `sudo chown -R $USER:$USER ~/ai-local ~/ai-local-ban-cu`; chạy script bằng tài khoản thuộc nhóm docker, không dùng `sudo` |
+| `Bind for 0.0.0.0:80 failed: port is already allocated` (hoặc `:443`) | Ứng dụng khác (Dify) đã dùng cổng 80/443 | Đặt `AI_HTTPS_PORT=8443`, `AI_HTTP_PORT=8080`, `AI_PUBLIC_URL=https://<tên miền>:8443` trong `.env` (hoặc chạy `prepare-host.sh --env .env`), sau đó `docker compose up -d` |
+| `import-bundle.sh` báo `docker-debs/...deb: No such file or directory`, `FAILED open or read` | Không chép thư mục `docker-debs/`, hoặc WinSCP đổi `%3a` trong tên tệp `.deb` thành `:` | Máy chủ đã có Docker: bỏ qua (bản sửa tự bỏ qua). Cần cài Docker: chép lại `docker-debs/` bằng `scp` hoặc tắt chuyển đổi ký tự đặc biệt trong WinSCP |
+| Đã chạy `import-bundle.sh` nhưng `models/` trống | Truyền thư mục mô hình vào tham số thứ 2 (vị trí chứng thư CA) | Chạy lại với `""` ở tham số thứ 2, hoặc chép tay sau khi kiểm tra mã băm (mục 7.5) |
 | `The token '&&' is not a valid statement separator`; `UBUNTU_CODENAME=noble is not recognized` | Gõ lệnh bash trong PowerShell | Dùng terminal Ubuntu (WSL) hoặc `wsl -d Ubuntu -e bash -lc "…"` (mục 3.1) |
 | `execvpe(bash) failed: No such file or directory` | Bản WSL mặc định là `docker-desktop` | `wsl --set-default Ubuntu` (mục 3.2) |
 | `.venv-tai` chỉ có `Scripts\activate` | Môi trường tạo bằng Python của Windows | Xóa, tạo lại trong WSL (mục 3.3) |

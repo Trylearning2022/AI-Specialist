@@ -36,6 +36,8 @@ docker run --rm -e CODENAME="$CODENAME" -v "$OUT:/out" "$IMG" bash -euc '
   cp /var/cache/apt/archives/*.deb /out/
   cp /etc/apt/keyrings/docker.asc /out/docker-apt-key.asc
 '
+# Đổi "%3a" (dấu ":" của số epoch) trong tên tệp thành "_" để công cụ chép tệp (WinSCP) không đổi tên
+(cd "$OUT" && for f in *%3a*.deb; do [ -e "$f" ] && mv -f "$f" "${f//%3a/_}"; done; true)
 (cd "$OUT" && sha256sum ./*.deb docker-apt-key.asc > SHA256SUMS)
 echo "== Hoàn thành: $(ls "$OUT"/*.deb | wc -l) gói, $(du -sh "$OUT" | cut -f1)"
 ls "$OUT" | grep -E '^(docker-ce|docker-ce-cli|containerd.io|docker-compose-plugin|docker-buildx-plugin)_' || true

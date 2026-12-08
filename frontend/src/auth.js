@@ -5,6 +5,21 @@ import { reactive } from 'vue'
 export const auth = reactive({ ready: false, mode: 'oidc', user: null, devUsers: [], error: '' })
 let kc = null
 
+// keycloak-js dùng crypto.randomUUID() cho state/nonce. Hàm này chỉ có trong ngữ cảnh an toàn (HTTPS, localhost);
+// khi truy cập qua HTTP bằng IP (AI_HTTP_MODE=serve) bổ sung bằng crypto.getRandomValues (có ở mọi ngữ cảnh), UUID v4.
+if (globalThis.crypto?.getRandomValues && typeof globalThis.crypto.randomUUID !== 'function') {
+  Object.defineProperty(globalThis.crypto, 'randomUUID', {
+    configurable: true,
+    value: () => {
+      const b = globalThis.crypto.getRandomValues(new Uint8Array(16))
+      b[6] = (b[6] & 0x0f) | 0x40
+      b[8] = (b[8] & 0x3f) | 0x80
+      const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+    },
+  })
+}
+
 export async function initAuth() {
   const cfg = await fetch('/api/config').then((r) => r.json())
   auth.mode = cfg.auth_mode
@@ -18,7 +33,10 @@ export async function initAuth() {
   const issuer = new URL(cfg.oidc_issuer)
   const [, base, realm] = issuer.pathname.match(/^(.*)\/realms\/([^/]+)/) || []
   kc = new Keycloak({ url: issuer.origin + base, realm, clientId: cfg.oidc_client_id })
-  await kc.init({ onLoad: 'login-required', pkceMethod: 'S256', checkLoginIframe: false })
+  // PKCE cần Web Crypto (crypto.subtle), chỉ có khi truy cập qua HTTPS hoặc localhost.
+  // Truy cập qua HTTP bằng IP (AI_HTTP_MODE=serve): tắt PKCE ở cả trình duyệt và client Keycloak (set-public-url.sh).
+  const pkce = window.isSecureContext && !!window.crypto?.subtle ? 'S256' : false
+  await kc.init({ onLoad: 'login-required', pkceMethod: pkce, checkLoginIframe: false })
   setInterval(() => kc.updateToken(60).catch(() => kc.login()), 30000)
   await loadMe()
   auth.ready = true

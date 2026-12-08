@@ -113,6 +113,7 @@
 </template>
 
 <script setup>
+import { copyText } from '../clipboard'
 import { computed } from 'vue'
 import { api } from '../api'
 import { chat, interpret, rate, retry, showDoc, showSources } from '../chat'
@@ -162,7 +163,7 @@ function onClick(e) {
   const n = e.target?.closest?.('a.cite')?.dataset?.n
   if (n) showSources(props.m.data?.sources, n)
 }
-const copy = (t) => { navigator.clipboard?.writeText(t); toast('Đã sao chép.') }
+const copy = async (t) => { toast((await copyText(t)) ? 'Đã sao chép.' : 'Không sao chép được – chọn và sao chép thủ công.') }
 async function ticket() {
   const i = chat.messages.indexOf(props.m)
   const q = [...chat.messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content || ''

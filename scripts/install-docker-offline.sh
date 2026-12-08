@@ -22,7 +22,8 @@ if snap list docker >/dev/null 2>&1; then
 fi
 
 echo "== Kiểm tra toàn vẹn"
-(cd "$DEBS" && sha256sum --quiet -c SHA256SUMS) && echo "Đạt."
+(cd "$DEBS" && sha256sum --quiet -c SHA256SUMS) || { echo "Bộ cài Docker: mã băm KHÔNG ĐẠT – dừng."; exit 1; }
+echo "Đạt."
 
 echo "== Chọn gói cần cài"
 sel=()

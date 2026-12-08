@@ -64,6 +64,7 @@
 </template>
 
 <script setup>
+import { copyText } from '../clipboard'
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
@@ -89,7 +90,7 @@ async function openSec(docId, sid) {
 }
 async function loadVersions() { versions.value = (await api.get(`/exact/docs/${doc.value.doc_id}/versions`)).versions }
 async function showDiff(a, b) { diff.value = await api.get(`/exact/docs/${doc.value.doc_id}/diff`, { a, b }) }
-const copy = () => { navigator.clipboard?.writeText(sec.value.text); toast('Đã sao chép nguyên văn.') }
+const copy = async () => { toast((await copyText(sec.value.text)) ? 'Đã sao chép nguyên văn.' : 'Không sao chép được – chọn và sao chép thủ công.') }
 function askAbout(ref_) {
   prefill(`Theo ${ref_}, `, 'chinh_xac')
   router.push(chat.convId ? '/c/' + chat.convId : '/')

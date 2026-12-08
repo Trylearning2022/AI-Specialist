@@ -2,11 +2,18 @@
 # Khởi tạo lần đầu: sinh khóa bí mật, chứng thư, kiểm tra mô hình, khởi động hệ thống.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib-env.sh; no_root
 [ -f .env ] || cp .env.example .env
 rand() { openssl rand -base64 33 | tr -d '/+=' | cut -c1-32; }
 while grep -q "__SINH_TU_DONG__" .env; do
   sed -i "0,/__SINH_TU_DONG__/s//$(rand)/" .env
 done
+# Mật khẩu ban đầu của tài khoản quantri phải đạt chính sách mật khẩu của realm ai (chữ hoa, chữ thường, chữ số,
+# ký tự đặc biệt). Thiếu ký tự đặc biệt thì Keycloak không nhập được realm và không khởi động (invalidPasswordMinSpecialChars).
+# Dùng "@": không bị .env/Compose hiểu là chú thích hay biến.
+if grep -Eq '^KC_INIT_ADMIN_PASSWORD=[A-Za-z0-9]*$' .env; then
+  sed -i -E 's/^(KC_INIT_ADMIN_PASSWORD=[A-Za-z0-9]*)$/\1@Aa1/' .env
+fi
 . scripts/lib-env.sh; load_env .env
 [ -f config/pki/server.crt ] || scripts/gen-certs.sh "$AI_HOST"
 printf "%s" "$LLM_BACKEND_KEY" > config/prometheus/llm_key && chmod 600 config/prometheus/llm_key
@@ -24,7 +31,7 @@ fi
 [ $missing -eq 0 ] || { echo "Đặt tệp mô hình vào thư mục models/ (xem models/README.md) rồi chạy lại."; exit 1; }
 
 RR=""; [ -z "${RERANK_URL:-}" ] && RR="--scale rerank=0"
-docker compose $PROFILES up -d $RR
+docker compose $PROFILES up -d --no-build $RR
 echo "Đang chờ hệ thống sẵn sàng (lần đầu có thể mất vài phút do nạp mô hình)…"
 for i in $(seq 1 120); do
   if docker compose exec -T gateway curl -fsS http://localhost:8000/api/health 2>/dev/null | grep -q '"status":"ok"'; then

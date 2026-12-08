@@ -49,6 +49,7 @@
 </template>
 
 <script setup>
+import { copyText } from '../clipboard'
 import { nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import { chat, showDoc } from '../chat'
@@ -72,5 +73,5 @@ watch(() => [chat.panel.hl, chat.panel.open], ([n]) => {
 })
 
 const openSec = (id) => { chat.panel.sec = id }
-const copy = (t) => { navigator.clipboard?.writeText(t); toast('Đã sao chép nguyên văn.') }
+const copy = async (t) => { toast((await copyText(t)) ? 'Đã sao chép nguyên văn.' : 'Không sao chép được – chọn và sao chép thủ công.') }
 </script>

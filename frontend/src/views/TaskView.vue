@@ -162,6 +162,7 @@
 </template>
 
 <script setup>
+import { copyText } from '../clipboard'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
@@ -246,5 +247,5 @@ async function archive() {
     toast(`Đã gửi vào kho văn bản đã ban hành (tác vụ nạp ${r.job_id.slice(0, 8)}) – chờ kiểm duyệt.`); reload()
   } catch (e) { toast(e.message, 'err') }
 }
-function copy() { navigator.clipboard?.writeText(text.value); toast('Đã sao chép.') }
+async function copy() { toast((await copyText(text.value)) ? 'Đã sao chép.' : 'Không sao chép được – chọn và sao chép thủ công.') }
 </script>
