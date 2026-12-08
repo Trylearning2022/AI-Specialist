@@ -91,3 +91,54 @@ class QaFinding(Base):
     run_id: Mapped[str] = mapped_column(String(32), default="")
     first_seen = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+# ---------------------------------------------------------------- 1.5.0: thẻ tri thức kho văn bản tham mưu
+# Trạng thái thẻ
+THE_CHO, THE_XONG, THE_LOI, THE_BO_QUA = "cho", "xong", "loi", "bo_qua"
+
+
+class KnowledgeCard(Base):
+    """THẺ TRI THỨC của một văn bản trong kho văn bản đã ban hành (nhóm van_ban_di): vấn đề được xử lý, quan điểm,
+    ý kiến và đề xuất, kiến nghị của đơn vị (mỗi ý kèm câu trích nguyên văn đã kiểm chứng), căn cứ đã viện dẫn.
+    Trích bằng mô hình khi hệ thống rảnh (agent/cards.py); cán bộ xem, sửa, loại khỏi tiền lệ (khong_dung).
+    Sổ đăng ký tài liệu (ing_document) là nguồn gốc: thẻ tự trích lại khi văn bản có phiên bản mới."""
+    __tablename__ = "agt_card"
+    doc_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    doc_version: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default=THE_CHO, index=True)
+    reason: Mapped[str] = mapped_column(String(300), default="")          # lý do bỏ qua / lỗi
+    # thông tin văn bản (chép từ sổ đăng ký, metadata do chương trình trích khi nạp)
+    title: Mapped[str] = mapped_column(String(500), default="")
+    so_hieu: Mapped[str] = mapped_column(String(120), default="", index=True)
+    loai: Mapped[str] = mapped_column(String(40), default="khac", index=True)
+    ngay_ban_hanh: Mapped[str] = mapped_column(String(10), default="", index=True)
+    do_mat: Mapped[int] = mapped_column(Integer, default=0)
+    don_vi: Mapped[list] = mapped_column(JSON, default=list)
+    co_quan_lien_quan: Mapped[str] = mapped_column(String(300), default="", index=True)
+    chu_de: Mapped[str] = mapped_column(String(300), default="", index=True)
+    kinh_gui: Mapped[list] = mapped_column(JSON, default=list)
+    nguoi_ky: Mapped[str] = mapped_column(String(120), default="")
+    ban_nhap: Mapped[bool] = mapped_column(default=False)
+    # tri thức trích được
+    tom_tat: Mapped[str] = mapped_column(Text, default="")
+    van_de: Mapped[list] = mapped_column(JSON, default=list)              # ["…"]
+    quan_diem: Mapped[list] = mapped_column(JSON, default=list)           # [{y, trich, kiem_chung}]
+    kien_nghi: Mapped[list] = mapped_column(JSON, default=list)           # [{y, trich, kiem_chung}]
+    can_cu: Mapped[list] = mapped_column(JSON, default=list)              # số hiệu văn bản được viện dẫn
+    khong_dung: Mapped[bool] = mapped_column(default=False)               # cán bộ loại khỏi tiền lệ (quan điểm đã thay đổi…)
+    edited_by: Mapped[str] = mapped_column(String(128), default="")
+    seconds: Mapped[int] = mapped_column(Integer, default=0)
+    created_at = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, index=True)
+
+
+class StyleBank(Base):
+    """BỘ VĂN PHONG theo loại văn bản – mẫu câu mở đầu, câu dẫn ý kiến, câu kết đơn vị hay dùng, thống kê bằng chương
+    trình từ kho văn bản đã ban hành (agent/van_phong.py). Cán bộ ghi chú, chọn mẫu ưu tiên (ghi_chu, an)."""
+    __tablename__ = "agt_style"
+    loai: Mapped[str] = mapped_column(String(40), primary_key=True)
+    so_van_ban: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)     # {mo_dau|dan_y|de_nghi|ket_thuc: [{mau, vi_du, so_lan, an}]}
+    ghi_chu: Mapped[str] = mapped_column(Text, default="")
+    updated_at = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

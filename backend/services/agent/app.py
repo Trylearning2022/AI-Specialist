@@ -88,6 +88,8 @@ def _tick():
             if rid:
                 _enqueue_qa(rid)
                 log.info("Khởi động lượt giám định dữ liệu theo lịch %s", rid, extra={"event": "qa.schedule"})
+    if S.card_interval_min > 0:
+        _tick_cards(now)
     cutoff = now - timedelta(hours=S.agent_upload_ttl_h)
     with session() as s:
         for u in s.scalars(select(Upload).where(Upload.created_at < cutoff)):
@@ -96,6 +98,25 @@ def _tick():
                 break  # có tác vụ đang dùng tệp: để lượt sau
             Path(u.path).unlink(missing_ok=True)
             s.delete(u)
+
+
+_last_cards: datetime | None = None
+
+
+def _tick_cards(now: datetime):
+    """Thẻ tri thức (1.5.0): mỗi CARD_INTERVAL_MIN phút, KHI RẢNH (không ai hỏi đáp, không tác vụ dài chạy/chờ,
+    không lượt giám định đang chạy) và còn thẻ chờ trích → gửi một lượt vào hàng đợi agent."""
+    global _last_cards
+    if _last_cards and now - _last_cards < timedelta(minutes=S.card_interval_min):
+        return
+    with session() as s:
+        busy = s.scalar(select(func.count()).select_from(Task).where(Task.status.in_(ACTIVE))) \
+            or s.scalar(select(func.count()).select_from(QaRun).where(QaRun.status == DANG_CHAY))
+    if busy or interactive_active() > 0:
+        return
+    _last_cards = now
+    from .worker import run_cards
+    run_cards.delay()  # lượt tự đồng bộ sổ đăng ký; không còn thẻ chờ thì kết thúc ngay
 
 
 def _aware(dt):
@@ -579,3 +600,179 @@ def deep(user: UserCtx = Depends(require("admin"))):
     with session() as s:
         s.scalar(select(func.count()).select_from(Task))
     return {"db_ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+
+# ---------------------------------------------------------------- 1.5.0: thẻ tri thức kho văn bản tham mưu
+def _card_filter(q, status: str, co_quan: str, chu_de: str, loai: str, text: str):
+    from .cards import NGOAI_KHO
+    from .models import KnowledgeCard as K
+    q = q.where(K.status != NGOAI_KHO)
+    if status:
+        q = q.where(K.status == status)
+    if co_quan:
+        q = q.where(K.co_quan_lien_quan == co_quan)
+    if chu_de:
+        q = q.where(K.chu_de == chu_de)
+    if loai:
+        q = q.where(K.loai == loai)
+    if text:
+        like = f"%{text}%"
+        q = q.where(K.title.ilike(like) | K.so_hieu.ilike(like) | K.tom_tat.ilike(like) | K.chu_de.ilike(like))
+    return q
+
+
+@app.get("/cards")
+def cards_list(status: str = "", co_quan: str = "", chu_de: str = "", loai: str = "", q: str = "",
+               limit: int = 100, offset: int = 0, user: UserCtx = Depends(current_user)):
+    """Danh sách thẻ tri thức người dùng được xem (theo độ mật, đơn vị); văn bản mới ban hành trước."""
+    from aicommon.security import can_access
+
+    from .cards import card_out
+    from .models import KnowledgeCard as K
+    with session() as s:
+        stmt = _card_filter(select(K), status, co_quan, chu_de, loai, q).order_by(K.ngay_ban_hanh.desc(), K.doc_id)
+        rows = [c for c in s.scalars(stmt) if can_access(user, c.do_mat, c.don_vi)]
+        return {"total": len(rows), "items": [card_out(c, full=False) for c in rows[offset:offset + min(limit, 500)]]}
+
+
+@app.get("/cards/stats")
+def cards_stats(user: UserCtx = Depends(require("reviewer", "admin"))):
+    """Tiến độ trích thẻ: theo trạng thái, theo cơ quan; lịch chạy nền."""
+    from .cards import NGOAI_KHO
+    from .models import KnowledgeCard as K
+    with session() as s:
+        by_status = dict(s.execute(select(K.status, func.count()).where(K.status != NGOAI_KHO).group_by(K.status)).all())
+        by_cq = s.execute(select(K.co_quan_lien_quan, func.count()).where(K.status != NGOAI_KHO)
+                          .group_by(K.co_quan_lien_quan).order_by(func.count().desc()).limit(50)).all()
+    return {"trang_thai": by_status, "co_quan": [{"co_quan": c or "(không rõ)", "so_van_ban": n} for c, n in by_cq],
+            "lich": {"interval_min": S.card_interval_min, "batch": S.card_batch}}
+
+
+@app.post("/cards/run")
+def cards_run(user: UserCtx = Depends(require("reviewer", "admin"))):
+    """Chạy ngay một lượt trích thẻ (không chờ lịch). Lượt vẫn nhường hỏi đáp trực tiếp và tác vụ người dùng."""
+    from .worker import run_cards
+    run_cards.delay()
+    emit(user.username, "card.run", "", {})
+    return {"ok": True}
+
+
+def _get_card(s, doc_id: str, user: UserCtx):
+    from aicommon.security import can_access
+
+    from .models import KnowledgeCard as K
+    c = s.get(K, doc_id)
+    if not c or not can_access(user, c.do_mat, c.don_vi):
+        raise HTTPException(404, "Không tìm thấy thẻ tri thức")
+    return c
+
+
+@app.get("/cards/{doc_id}")
+def card_get(doc_id: str, user: UserCtx = Depends(current_user)):
+    from .cards import card_out
+    with session() as s:
+        return card_out(_get_card(s, doc_id, user))
+
+
+class CardItem(BaseModel):
+    y: str = Field(min_length=3, max_length=1000)
+    trich: str = Field("", max_length=2000)
+
+
+class CardEdit(BaseModel):
+    tom_tat: str | None = Field(None, max_length=2000)
+    van_de: list[str] | None = None
+    quan_diem: list[CardItem] | None = None
+    kien_nghi: list[CardItem] | None = None
+    khong_dung: bool | None = None
+
+
+@app.put("/cards/{doc_id}")
+def card_edit(doc_id: str, req: CardEdit, user: UserCtx = Depends(require("reviewer", "admin"))):
+    """Cán bộ sửa thẻ: câu trích phải có nguyên văn trong văn bản mới được đánh dấu đã kiểm chứng.
+    khong_dung = true: loại văn bản khỏi tiền lệ (quan điểm đã thay đổi, văn bản không còn phù hợp)."""
+    from pathlib import Path as P
+
+    from aicommon.markdown import split_frontmatter
+    from services.ingest.models import Document
+
+    from .cards import card_out
+    with session() as s:
+        c = _get_card(s, doc_id, user)
+        d = s.get(Document, doc_id)
+        try:
+            body = split_frontmatter(P(d.path).read_text(encoding="utf-8"))[1] if d else ""
+        except OSError:
+            body = ""
+        if req.tom_tat is not None:
+            c.tom_tat = req.tom_tat.strip()
+        if req.van_de is not None:
+            c.van_de = [x.strip() for x in req.van_de if x.strip()][:10]
+        for f in ("quan_diem", "kien_nghi"):
+            items = getattr(req, f)
+            if items is not None:
+                # cán bộ chịu trách nhiệm nội dung ý: giữ nguyên câu trích cán bộ nhập; kiem_chung cho biết câu trích
+                # có nguyên văn trong văn bản không (giai đoạn 3 chỉ dẫn nguyên văn các câu đã kiểm chứng)
+                setattr(c, f, [{"y": it.y.strip(), "trich": it.trich.strip(),
+                                "kiem_chung": bool(it.trich.strip()) and D.quote_ok(it.trich.strip(), body)}
+                               for it in items])
+        if req.khong_dung is not None:
+            c.khong_dung = req.khong_dung
+        c.edited_by = user.username
+        if c.status != "xong" and (req.quan_diem is not None or req.kien_nghi is not None):
+            c.status, c.reason = "xong", "Cán bộ nhập thẻ"
+        out = card_out(c)
+    emit(user.username, "card.edit", doc_id, {"khong_dung": req.khong_dung})
+    return out
+
+
+@app.post("/cards/{doc_id}/redo")
+def card_redo(doc_id: str, user: UserCtx = Depends(require("reviewer", "admin"))):
+    """Trích lại thẻ ở lượt chạy nền tới (bỏ nội dung cán bộ đã sửa)."""
+    with session() as s:
+        c = _get_card(s, doc_id, user)
+        if c.ban_nhap:
+            raise HTTPException(409, "Bản nháp không trích thẻ tri thức")
+        c.status, c.reason, c.edited_by = "cho", "", ""
+    emit(user.username, "card.redo", doc_id, {})
+    return {"ok": True}
+
+
+@app.get("/style")
+def style_list(user: UserCtx = Depends(current_user)):
+    """Bộ văn phong theo loại văn bản (mẫu câu khái quát – không chứa số hiệu, tên riêng của văn bản gốc)."""
+    from .models import StyleBank
+    from .van_phong import GROUPS
+    with session() as s:
+        return {"nhom": GROUPS, "items": [{"loai": x.loai, "so_van_ban": x.so_van_ban, "data": x.data, "ghi_chu": x.ghi_chu,
+                                           "updated_at": x.updated_at} for x in s.scalars(select(StyleBank))]}
+
+
+class StyleEdit(BaseModel):
+    ghi_chu: str | None = Field(None, max_length=4000)
+    an: dict[str, list[int]] | None = None   # {nhóm: [chỉ số mẫu cần ẩn]} – danh sách đầy đủ của nhóm
+
+
+@app.put("/style/{loai}")
+def style_edit(loai: str, req: StyleEdit, user: UserCtx = Depends(require("reviewer", "admin"))):
+    from .models import StyleBank
+    with session() as s:
+        sb = s.get(StyleBank, loai)
+        if not sb:
+            raise HTTPException(404, "Chưa có bộ văn phong cho loại văn bản này")
+        if req.ghi_chu is not None:
+            sb.ghi_chu = req.ghi_chu
+        if req.an is not None:
+            data = {g: [dict(e) for e in es] for g, es in (sb.data or {}).items()}
+            for g, idx in req.an.items():
+                for i, e in enumerate(data.get(g, [])):
+                    e["an"] = i in set(idx)
+            sb.data = data
+    emit(user.username, "style.edit", loai, {})
+    return {"ok": True}
+
+
+@app.post("/style/rebuild")
+def style_rebuild(user: UserCtx = Depends(require("reviewer", "admin"))):
+    from .van_phong import rebuild
+    return {"ok": True, "loai": rebuild()}

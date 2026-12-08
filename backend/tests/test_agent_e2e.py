@@ -391,12 +391,15 @@ def _docx(path, body: list[str], noi_nhan: list[str]):
 
 def test_import_archive_folders_drafts_and_m_marker(tmp_path):
     """1.5.0: nạp kho theo thư mục <cơ quan>/<chủ đề>; bản nháp được đánh dấu, không làm tiền lệ; ký hiệu M → Mật."""
-    import csv
-
     from tools.import_archive import main
     tag = str(int(time.time()))
+    _test_import_archive(_archive(tmp_path, tag), tmp_path / "bao-cao.csv", tag, main)
+
+
+def _archive(tmp_path, tag: str):
+    """Kho mẫu: một công văn tham gia ý kiến (có ký hiệu M) và bản dự thảo của nó trong cùng thư mục chủ đề."""
     root = tmp_path / "kho"
-    body = [f"CƠ QUAN A", f"Số: {tag[-4:]}/CYA-VP", "V/v tham gia ý kiến dự thảo Thông tư về chữ ký số chuyên dùng",
+    body = ["CƠ QUAN A", f"Số: {tag[-4:]}/CYA-VP", "V/v tham gia ý kiến dự thảo Thông tư về chữ ký số chuyên dùng",
             "Kính gửi: Cục Chứng thực số",
             f"Cơ quan A đề nghị bổ sung quy định kiểm tra hiệu lực chứng thư số trước khi ký (mã lô {tag}). "
             "Đề nghị thống nhất thuật ngữ mật mã dân sự theo Luật An ninh mạng; làm rõ trách nhiệm của tổ chức "
@@ -411,7 +414,12 @@ def test_import_archive_folders_drafts_and_m_marker(tmp_path):
           ["Nơi nhận:", "- Như trên;", "- Lưu: VT, P1.", "M"])
     (root / "Cuc Chung thuc so" / "Chu ky so" / "~$CV tam.docx").write_bytes(b"x")
     (root / "Cuc Chung thuc so" / "ghi-chu.pdf").write_bytes(b"%PDF-1.4")
-    report = tmp_path / "bao-cao.csv"
+    return root
+
+
+def _test_import_archive(root, report, tag, main) -> tuple[str, str]:
+    """Nạp kho mẫu, kiểm tra báo cáo, độ mật, bản nháp, bộ lọc tìm kiếm. Trả (doc_id bản chính, doc_id bản nháp)."""
+    import csv
     assert main([str(root), "--duyet", "--bao-cao", str(report)]) == 0
     rows = {r["tep"].replace("\\", "/"): r for r in csv.DictReader(report.open(encoding="utf-8-sig"))}
     final, draft = rows["Cuc Chung thuc so/Chu ky so/CV gop y chu ky so.docx"], rows["Cuc Chung thuc so/Chu ky so/CV gop y - du thao.docx"]
@@ -434,3 +442,48 @@ def test_import_archive_folders_drafts_and_m_marker(tmp_path):
     q["filters"].pop("bo_ban_nhap")
     assert dj["doc_id"] in {h["doc_id"] for h in c.post("/api/search/search", headers=H("kiemduyet1"), json=q).json()["results"]}
     assert j["doc_id"] not in {h["doc_id"] for h in c.post("/api/search/search", headers=H("canbo"), json=q).json()["results"]}
+    return j["doc_id"], dj["doc_id"]
+
+
+def test_knowledge_cards_extracted_verified_and_style_bank(tmp_path):
+    """1.5.0: thẻ tri thức – câu trích kiểm chứng nguyên văn, ý có số liệu bịa bị loại, bản nháp bỏ qua; bộ văn phong."""
+    from tools.import_archive import main
+    tag = str(int(time.time()) + 7)
+    final_id, draft_id = _test_import_archive(_archive(tmp_path, tag), tmp_path / "bc.csv", tag, main)
+    card = {}
+    for _ in range(3):  # mỗi lượt tối đa CARD_BATCH thẻ; các bài trước có thể còn văn bản chờ
+        assert c.post("/api/agent/cards/run", headers=H("kiemduyet1")).json()["ok"]
+        t0 = time.time()
+        while time.time() - t0 < 120:
+            card = c.get(f"/api/agent/cards/{final_id}", headers=H("kiemduyet1")).json()
+            if card.get("status") in ("xong", "loi"):
+                break
+            time.sleep(2)
+        if card.get("status") == "xong":
+            break
+    assert card["status"] == "xong", card
+    assert card["co_quan_lien_quan"] == "Cuc Chung thuc so" and card["do_mat"] == 1 and card["loai"] == "cong_van"
+    qd = {x["y"]: x for x in card["quan_diem"]}
+    assert qd["Cần kiểm tra hiệu lực chứng thư số trước khi ký."]["kiem_chung"]
+    assert tag in qd["Cần kiểm tra hiệu lực chứng thư số trước khi ký."]["trich"]   # câu trích nguyên văn
+    bad = qd["Dự thảo chưa thống nhất thuật ngữ mật mã dân sự."]
+    assert not bad["kiem_chung"] and bad["trich"] == ""                              # câu trích bịa bị bỏ
+    assert not any("999" in x["y"] for x in card["kien_nghi"]) and "Đã loại 1 ý" in card["reason"]
+    assert c.get(f"/api/agent/cards/{draft_id}", headers=H("kiemduyet1")).json()["status"] == "bo_qua"
+    assert c.get(f"/api/agent/cards/{final_id}", headers=H("canbo")).status_code == 404   # thẻ văn bản Mật
+    lst = c.get("/api/agent/cards", headers=H("kiemduyet1"), params={"co_quan": "Cuc Chung thuc so", "status": "xong"}).json()
+    assert final_id in {x["doc_id"] for x in lst["items"]}
+    st = c.get("/api/agent/cards/stats", headers=H("kiemduyet1")).json()
+    assert st["trang_thai"].get("xong", 0) >= 1 and st["trang_thai"].get("bo_qua", 0) >= 1
+    # cán bộ sửa thẻ, loại khỏi tiền lệ; câu trích không có nguyên văn → chưa kiểm chứng
+    r = c.put(f"/api/agent/cards/{final_id}", headers=H("kiemduyet1"), json={
+        "khong_dung": True, "quan_diem": [{"y": "Ý cán bộ bổ sung về thuê bao", "trich": "câu không có trong văn bản gốc nào cả"}]}).json()
+    assert r["khong_dung"] and r["edited_by"] == "kiemduyet1" and not r["quan_diem"][0]["kiem_chung"]
+    assert c.put(f"/api/agent/cards/{final_id}", headers=H("canbo"), json={"khong_dung": False}).status_code == 403
+    # bộ văn phong: mẫu câu khái quát, không còn số liệu của văn bản gốc
+    c.put(f"/api/agent/cards/{final_id}", headers=H("kiemduyet1"), json={"khong_dung": False})
+    assert "cong_van" in c.post("/api/agent/style/rebuild", headers=H("kiemduyet1")).json()["loai"]
+    sty = {x["loai"]: x for x in c.get("/api/agent/style", headers=H("kiemduyet1")).json()["items"]}
+    de_nghi = sty["cong_van"]["data"].get("de_nghi") or []
+    assert de_nghi and all(tag not in e["mau"] for e in de_nghi)
+    assert any(e["mau"].startswith("Đề nghị thống nhất thuật ngữ") for e in de_nghi)

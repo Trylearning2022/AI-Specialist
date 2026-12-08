@@ -119,6 +119,19 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
         return ("# Tiêu đề mô hình tự thêm\n\nKế hoạch quy định việc cấp phát chứng thư số cho cán bộ.\n\n"
                 "### Nhiệm vụ, giải pháp\n" + "\n".join(f"- {x}" for x in notes[:4])
                 + "\n- Tổng số 123456 thiết bị được cấp phát.")
+    if task == "the-tri-thuc":
+        # ý thật lấy từ câu "đề nghị" đầu tiên của văn bản; một câu trích bịa để kiểm tra chương trình gắn chưa kiểm chứng;
+        # một ý có số liệu bịa (bị loại)
+        body = user.split("NỘI DUNG:\n", 1)[-1]
+        sents = [x.strip() for x in re.split(r"(?<=[.;:])\s+|\n+", body) if "đề nghị" in x.lower() and len(x.strip()) > 30]
+        first = sents[0] if sents else ""
+        return {"tom_tat": "Văn bản tham gia ý kiến dự thảo Thông tư về chữ ký số chuyên dùng.",
+                "van_de": ["kiểm tra hiệu lực chứng thư số trước khi ký", "thời hạn thu hồi chứng thư số"],
+                "quan_diem": [{"y": "Cần kiểm tra hiệu lực chứng thư số trước khi ký.", "trich": first},
+                              {"y": "Dự thảo chưa thống nhất thuật ngữ mật mã dân sự.",
+                               "trich": "Câu trích bịa không hề có trong văn bản gốc của đơn vị."}],
+                "kien_nghi": [{"y": "Bổ sung quy định thu hồi chứng thư số trong 999 ngày.", "trich": ""},
+                              {"y": "Đề nghị quy định rõ thời hạn thu hồi chứng thư số.", "trich": sents[1] if len(sents) > 1 else ""}]}
     if task == "tom-tat-nganh":
         return "Văn bản liên quan trực tiếp đến công tác chứng thực số: cấp phát chứng thư số và quản lý thiết bị USB Token."
     if task == "soan-dan-y":

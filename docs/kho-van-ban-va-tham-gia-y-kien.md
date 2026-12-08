@@ -89,6 +89,42 @@ flowchart LR
 
 *Hình 1. Vòng khai thác kho văn bản đã ban hành*
 
+### 1.3. Thẻ tri thức và bộ văn phong (bản 1.5.0)
+
+Sau khi nạp, mỗi văn bản trong kho (trừ bản nháp) được đọc để lập một **thẻ tri thức** – đơn vị đã xử lý vấn đề gì,
+nêu quan điểm gì, kiến nghị gì – thay vì chỉ là các đoạn văn để tìm kiếm (`services/agent/cards.py`).
+
+| Thành phần thẻ | Cách lấy |
+|---|---|
+| Cơ quan nhận/gửi, chủ đề, số hiệu, ngày, loại, Kính gửi, người ký, độ mật | Chương trình (khi nạp) |
+| Tóm tắt 1–2 câu; vấn đề được xử lý (≤ 5) | Mô hình (`prompts/the-tri-thuc.md`) |
+| Quan điểm, ý kiến (≤ 8); đề xuất, kiến nghị (≤ 6) – mỗi ý kèm **câu trích nguyên văn** | Mô hình đề xuất; **chương trình kiểm chứng**: câu trích không có nguyên văn trong văn bản → bỏ câu trích, ý gắn "chưa kiểm chứng"; ý có số liệu không có trong văn bản → loại |
+| Căn cứ đã viện dẫn | Chương trình (biểu thức số hiệu) |
+
+**Chạy nền khi rảnh:** mỗi `CARD_INTERVAL_MIN` phút (mặc định 10), nếu không ai đang hỏi đáp, không có tác vụ dài
+đang chạy hoặc chờ, không có lượt giám định → một lượt tối đa `CARD_BATCH` văn bản (mặc định 10), văn bản mới ban hành
+trước; trước mỗi lượt gọi mô hình vẫn nhường hỏi đáp trực tiếp; có tác vụ của người dùng thì dừng sớm. Trên CPU khoảng
+30–60 giây/văn bản: 1.000 văn bản ≈ 10–17 giờ chạy rải rác. Văn bản dài hơn `CARD_MAX_TOKENS` (6.000) chỉ đọc phần đầu.
+Văn bản có phiên bản mới → thẻ tự trích lại (trừ thẻ cán bộ đã sửa); văn bản bị thu hồi → thẻ bị xóa.
+
+**Cán bộ rà soát** (vai trò kiểm duyệt, quản trị) qua API `/api/agent/cards…` (màn hình ở giai đoạn 5):
+
+| Thao tác | API |
+|---|---|
+| Danh sách, lọc theo cơ quan, chủ đề, loại, trạng thái, từ khóa | `GET /cards?co_quan=&chu_de=&loai=&status=&q=` |
+| Tiến độ theo trạng thái, theo cơ quan | `GET /cards/stats` |
+| Xem; sửa tóm tắt, vấn đề, quan điểm, kiến nghị; **loại khỏi tiền lệ** (`khong_dung`) | `GET`, `PUT /cards/{doc_id}` |
+| Trích lại; chạy ngay một lượt | `POST /cards/{doc_id}/redo`, `POST /cards/run` |
+
+Thẻ theo độ mật, đơn vị của văn bản: người không đủ cấp độ không thấy thẻ văn bản Mật.
+
+**Bộ văn phong** (`services/agent/van_phong.py`, chương trình, không gọi mô hình): từ phần thân các văn bản đã có thẻ,
+thống kê theo loại văn bản các mẫu câu đơn vị hay dùng – **câu mở đầu**, **câu dẫn ý kiến** ("… có ý kiến như sau:"),
+**câu đề nghị, kiến nghị**, **câu kết** – khái quát số hiệu, ngày, con số, tên trong ngoặc kép thành "…", gộp mẫu
+giống nhau và đếm số lần. Cập nhật sau mỗi lượt trích thẻ; xem `GET /style`, ẩn mẫu không phù hợp, ghi chú
+`PUT /style/{loai}`, thống kê lại `POST /style/rebuild`. Giai đoạn 3 đưa vài mẫu phổ biến vào chỉ thị soạn thảo,
+tham gia ý kiến.
+
 ## 2. Tham gia ý kiến dự thảo
 
 ### 2.1. Kết cấu công văn

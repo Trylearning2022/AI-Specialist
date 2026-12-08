@@ -37,3 +37,11 @@ def run_task(task_id: str):
 def run_qa(run_id: str):
     _init()
     quality.run(run_id)
+
+
+@celery_app.task(name="agent.cards")
+def run_cards(limit: int | None = None):
+    """Lượt trích thẻ tri thức kho văn bản tham mưu (1.5.0) – chạy khi rảnh, nhường hỏi đáp và tác vụ người dùng."""
+    _init()
+    from . import cards
+    return cards.run_batch(limit)

@@ -19,6 +19,7 @@ orchestrator (hoặc `run_stack.py`) để áp dụng. Mỗi lần sửa nên ch
 | `tom-tat-phan.md`, `tom-tat-tong.md` | Tác vụ Tóm tắt văn bản (1.5.0) | Đọc kỹ từng phần; viết bản tóm tắt chuyên sâu | Bản tóm tắt sơ sài, bỏ sót ý, lẫn đánh giá |
 | `tom-tat-theo-loai.md` | Tác vụ Tóm tắt văn bản | Bố cục tóm tắt cho từng nhóm loại văn bản (pháp quy, kế hoạch, báo cáo, công văn, tờ trình…) | Muốn đổi bố cục theo thực tế đơn vị; giữ nguyên tên mục `## ...` |
 | `tom-tat-nganh.md` | Tác vụ Tóm tắt văn bản | Đoạn ngắn cuối bản tóm tắt về nội dung liên quan đến ngành | Đoạn ngành dài, lặp tóm tắt hoặc nêu căn cứ ngoài nguồn |
+| `the-tri-thuc.md` | Thẻ tri thức kho văn bản tham mưu (1.5.0, chạy nền) | Trích vấn đề, quan điểm, kiến nghị của đơn vị kèm câu trích nguyên văn | Thẻ lấy nhầm ý của văn bản khác được trích lại, ý quá chung chung |
 | `trich-xuat-metadata.md` | Nạp dữ liệu | Trích tên, số hiệu, loại, ngày ban hành | Thông tin mô tả trích sai |
 | `ho-tro-chon-nhanh.md` | Cây xử lý sự cố | Ánh xạ câu trả lời tự do vào lựa chọn | Người dùng gõ tự do bị hiểu sai |
 | `de-xuat-tri-thuc.md` | Phiếu hỗ trợ đã đóng | Soạn đề xuất bổ sung tri thức | — |

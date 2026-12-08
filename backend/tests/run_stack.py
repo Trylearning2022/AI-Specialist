@@ -138,6 +138,8 @@ def env() -> dict:
         # Giám định dữ liệu: chế độ giả lập chỉ chạy khi bấm (kiểm thử tất định); mô hình thật: theo lịch
         "QA_INTERVAL_MIN": os.getenv("QA_INTERVAL_MIN", "0"), "QA_LLM_MODE": os.getenv("QA_LLM_MODE", "on"),
         "AGENT_YIELD_MAX_S": os.getenv("AGENT_YIELD_MAX_S", "5"),
+        # Thẻ tri thức kho văn bản (1.5.0): chế độ giả lập chỉ chạy khi bấm
+        "CARD_INTERVAL_MIN": os.getenv("CARD_INTERVAL_MIN", "0"),
     })
     if REAL:
         e.update({

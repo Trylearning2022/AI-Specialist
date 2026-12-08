@@ -492,3 +492,43 @@ def test_archive_draft_grouping_per_folder():
     assert not items[2]["ban_nhap"]  # thư mục khác: không so sánh chéo
     assert items[3]["ban_nhap"] and "bản nháp" in items[3]["ly_do_nhap"]
     assert is_draft_name("Tờ trình v2.docx") and is_draft_name("CV (1).doc") and not is_draft_name("CV 45-BC.docx")
+
+
+def test_card_items_verified_against_text():
+    """1.5.0: ý có số liệu không có trong văn bản bị loại; câu trích không có nguyên văn → bỏ câu trích, chưa kiểm chứng."""
+    from services.agent.cards import verify_items
+    md = ("Cơ quan A đề nghị bổ sung quy định thu hồi chứng thư số trong thời hạn 05 ngày làm việc kể từ ngày "
+          "cán bộ chuyển công tác. Đề nghị thống nhất thuật ngữ mật mã dân sự.")
+    items, dropped = verify_items([
+        {"y": "Thu hồi chứng thư số trong 05 ngày làm việc khi chuyển công tác.",
+         "trich": "đề nghị bổ sung quy định thu hồi chứng thư số trong thời hạn 05 ngày làm việc"},
+        {"y": "Thu hồi trong 10 ngày.", "trich": ""},
+        {"y": "Thống nhất thuật ngữ mật mã dân sự.", "trich": "Câu này không hề có trong văn bản của đơn vị."},
+        {"y": "Thống nhất thuật ngữ mật mã dân sự.", "trich": "trùng ý"},
+        {"y": "ngắn", "trich": ""}], md)
+    assert dropped == 1 and len(items) == 2
+    assert items[0]["kiem_chung"] and items[0]["trich"].startswith("đề nghị bổ sung")
+    assert not items[1]["kiem_chung"] and items[1]["trich"] == ""
+
+
+def test_style_bank_generalizes_unit_phrasing():
+    """1.5.0: mẫu câu được khái quát (số hiệu, ngày, số, tên trong ngoặc kép) và gộp giữa các văn bản."""
+    from services.agent.van_phong import build, generalize, style_text
+    assert generalize("Thực hiện Công văn số 123/BCY-VP ngày 05/3/2026 về dự thảo “Thông tư chữ ký số”, gồm 12 điều") == \
+        "Thực hiện Công văn số … ngày … về dự thảo “…”, gồm … điều"
+
+    def cv(so, cq):
+        return (f"CƠ QUAN A\n\nSố: {so}/CYA-VP\n\nV/v tham gia ý kiến\n\nKính gửi: {cq}\n\n"
+                f"Thực hiện đề nghị của {cq} tại Công văn số {so}/ABC-VP ngày 0{so[-1]}/3/2026, Cơ quan A có ý kiến như sau:\n\n"
+                "1. Về phạm vi điều chỉnh: dự thảo chưa bao quát dịch vụ chứng thực chữ ký số chuyên dùng.\n\n"
+                "Đề nghị cơ quan chủ trì soạn thảo bổ sung quy định về kiểm tra hiệu lực chứng thư số trước khi ký.\n\n"
+                f"Trên đây là ý kiến của Cơ quan A, đề nghị {cq} tổng hợp./.\n\n"
+                "Nơi nhận:\n- Như trên;\n- Lưu: VT.\n")
+    res = build([("cong_van", "11/CYA-VP", cv("11", "Cục X")), ("cong_van", "22/CYA-VP", cv("22", "Cục X"))])
+    d = res["cong_van"]["data"]
+    assert res["cong_van"]["so_van_ban"] == 2
+    assert d["mo_dau"][0]["so_lan"] == 2 and "Công văn số …" in d["mo_dau"][0]["mau"]
+    assert d["dan_y"][0]["mau"].endswith("có ý kiến như sau:")
+    assert d["de_nghi"][0]["mau"].startswith("Đề nghị cơ quan chủ trì soạn thảo")
+    assert d["ket_thuc"][0]["mau"] == "Trên đây là ý kiến của Cơ quan A, đề nghị Cục X tổng hợp./."
+    assert style_text.__doc__  # đưa vào chỉ thị ở giai đoạn 3 (đọc từ CSDL)
