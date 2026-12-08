@@ -119,6 +119,15 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
         return ("# Tiêu đề mô hình tự thêm\n\nKế hoạch quy định việc cấp phát chứng thư số cho cán bộ.\n\n"
                 "### Nhiệm vụ, giải pháp\n" + "\n".join(f"- {x}" for x in notes[:4])
                 + "\n- Tổng số 123456 thiết bị được cấp phát.")
+    if task == "phan-tich-nhan-dinh":
+        # dẫn nhãn có thật ([L1], [T1] nếu có trong đầu vào) + một nhãn bịa (L9) và một số liệu bịa (8888) để kiểm tra
+        labels = [lb for lb in ("L1", "T1") if f"[{lb}]" in user]
+        return {"nhan_dinh_chung": "Văn bản tác động trực tiếp tới công tác chứng thực số của đơn vị, cần triển khai đúng thời hạn.",
+                "van_de": [{"ten": "Rà soát cấp chứng thư số", "phan_tich": "Văn bản giao Phòng Kỹ thuật rà soát danh sách "
+                            "cán bộ đề nghị cấp chứng thư số [L9]; đơn vị đã có quan điểm tương tự [T1].",
+                            "de_xuat": "Đề nghị giao Phòng Kỹ thuật chủ trì, hoàn thành trong 8888 ngày.",
+                            "can_cu": labels + ["L9"]}],
+                "luu_y": ["Thời hạn rà soát gần, cần triển khai ngay."]}
     if task == "the-tri-thuc":
         # ý thật lấy từ câu "đề nghị" đầu tiên của văn bản; một câu trích bịa để kiểm tra chương trình gắn chưa kiểm chứng;
         # một ý có số liệu bịa (bị loại)

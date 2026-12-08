@@ -120,6 +120,9 @@ class KnowledgeCard(Base):
     kinh_gui: Mapped[list] = mapped_column(JSON, default=list)
     nguoi_ky: Mapped[str] = mapped_column(String(120), default="")
     ban_nhap: Mapped[bool] = mapped_column(default=False)
+    # tệp gốc trong kho của đơn vị (kho thường chỉ có tệp dự thảo, chưa có số công văn → dẫn theo trích yếu và tệp)
+    ten_tep: Mapped[str] = mapped_column(String(300), default="")
+    thu_muc: Mapped[str] = mapped_column(String(500), default="")
     # tri thức trích được
     tom_tat: Mapped[str] = mapped_column(Text, default="")
     van_de: Mapped[list] = mapped_column(JSON, default=list)              # ["…"]

@@ -111,7 +111,8 @@ Yêu cầu **chỉ tóm tắt** ("Tóm tắt văn bản này", "Nêu nội dung 
 | Tóm tắt | Mô hình | Từng phần (≤ `AGENT_PART_TOKENS`), rồi toàn văn; ý có số liệu lạ bị loại |
 | Đối chiếu cơ sở tri thức | Chương trình | Văn bản viện dẫn có trong kho chuẩn không, còn hiệu lực không; tài liệu nội bộ liên quan |
 | Áp bộ tiêu chí | Mô hình | Tiêu chí không có từ khóa trong văn bản → "không đề cập", **không gọi mô hình**; trích dẫn của mô hình phải có thật trong văn bản |
-| Lập báo cáo | Chương trình | Khung cố định: thông tin văn bản, tóm tắt, vấn đề theo mức độ, nhiệm vụ – thời hạn, đối chiếu, điểm lưu ý, đề xuất (tham khảo) |
+| Nhận định, đề xuất (1.5.0) | Chương trình + mô hình | Chương trình tra điều, khoản [L] (kho văn bản chuẩn) và tiền lệ [T] (thẻ tri thức kho văn bản đã ban hành); một lượt mô hình lập luận và đề xuất (`prompts/phan-tich-nhan-dinh.md`); nhãn không có thật bị loại, số liệu lạ được đánh dấu; lỗi mô hình → dùng nhận định theo tiêu chí |
+| Lập báo cáo | Chương trình | I. Tóm tắt – II. Nhận định chung – III. Vấn đề trọng tâm và đề xuất (kèm căn cứ, tiền lệ) – IV. Nhiệm vụ, thời hạn – V. Đối chiếu cơ sở tri thức, tiền lệ – VI. Điểm cần lưu ý; Phụ lục A: kết quả theo bộ tiêu chí; Phụ lục B: nguyên văn điều, khoản và tiền lệ đã dùng |
 | Kiểm chứng | Chương trình | Số liệu trong báo cáo phải có trong văn bản hoặc cơ sở tri thức |
 
 **Bộ tiêu chí của ngành** là kỹ năng Markdown, cán bộ chuyên môn tự soạn, sửa không cần lập trình:

@@ -56,7 +56,8 @@ chỉ cần quyền đọc cho mọi người dùng (`chmod -R a+rX /du-lieu/kho
 | Trùng lặp | Tệp trùng mã băm (kể cả cùng một tệp chép ở hai thư mục) bỏ qua; chạy lại nhiều lần an toàn |
 | Thông tin văn bản | Trích bằng **quy tắc**, không gọi mô hình (nhanh trên CPU): số, ký hiệu, ngày, loại (theo dòng tên loại, ký hiệu `/TTr-`, `/BC-`…, hoặc trích yếu `V/v`), trích yếu, Kính gửi, Nơi nhận, dòng Lưu, chức vụ và họ tên người ký (`services/ingest/hanh_chinh.py`) |
 | **Độ mật – ký hiệu "M"** | Chữ **M đứng riêng một dòng trong khối Nơi nhận** (góc dưới bên trái) → văn bản **Mật**: độ mật được tự nâng (ghi cảnh báo), chỉ người có cấp độ Mật trở lên tìm thấy. Dòng M ở chỗ khác hoặc chữ M trong dòng "Lưu: …" không tính. Văn bản vượt `SYSTEM_MAX_CLEARANCE` bị từ chối, ghi trong báo cáo |
-| **Bản nháp** | Trong cùng một thư mục, các tệp nội dung gần trùng (MinHash ≥ `--nguong-nhap`, mặc định 0,8) là các phiên bản của một văn bản → giữ **bản chính** (có số hiệu và ngày ban hành → tên tệp không kiểu "nháp, dự thảo, v2, (1)…" → sửa sau cùng); các bản còn lại vẫn nạp nhưng gắn `ban_nhap` và **không dùng làm tiền lệ**. Tệp đứng riêng có tên kiểu bản nháp và chưa có số hiệu cũng là bản nháp |
+| **Bản nháp** | Trong cùng một thư mục, các tệp nội dung gần trùng (MinHash ≥ `--nguong-nhap`, mặc định 0,8) là các phiên bản của một văn bản → giữ **bản chính** (có số hiệu → sửa sau cùng → tên tệp không kiểu "nháp, v2, (1)…" → dài hơn); các bản còn lại vẫn nạp nhưng gắn `ban_nhap` và **không dùng làm tiền lệ**. Tệp **đứng riêng** luôn dùng làm tiền lệ, kể cả tệp dự thảo chưa có số công văn – kho của đơn vị thường chỉ lưu bản dự thảo của văn bản đã gửi |
+| Dẫn tiền lệ | Có số hiệu: "Công văn số … ngày … gửi …"; **chưa có số** (tệp dự thảo): "Công văn V/v <trích yếu> gửi <Kính gửi hoặc thư mục cơ quan>". Báo cáo, bản kèm nguồn ghi kèm **liên kết mở toàn văn** (`/tai-lieu?xem=<mã tài liệu>`, trang Danh mục tài liệu) và **tên tệp gốc, thư mục** trong kho; nội dung tiền lệ dẫn bằng câu trích nguyên văn |
 | Duyệt | `--duyet`: duyệt Luồng A cả lô bằng tài khoản hệ thống (ghi vết kiểm toán); không có `--duyet`: vào hàng chờ kiểm duyệt |
 | Báo cáo | CSV mở bằng Excel: từng tệp – trạng thái, cơ quan, chủ đề, loại, số hiệu, ngày, trích yếu, Kính gửi, người ký, độ mật, bản nháp (bản chính tương ứng), lý do, cảnh báo |
 
@@ -71,8 +72,9 @@ chỉ cần quyền đọc cho mọi người dùng (`chmod -R a+rX /du-lieu/kho
 
 | Mục đích | Cách làm | Giới hạn |
 |---|---|---|
-| Giữ nhất quán quan điểm | Khi tham gia ý kiến, mỗi đoạn dự thảo được so với ý kiến đơn vị đã tham gia trước đây (đoạn gần nhất) | Chỉ tham khảo, không thay căn cứ pháp lý |
-| Học cách viết của đơn vị | Văn bản cùng chủ đề đưa vào nguồn khi soạn tờ trình, báo cáo, kế hoạch, công văn (nhãn "văn bản đơn vị đã ban hành") | Không chép số liệu, thời hạn, tên người của văn bản cũ |
+| Giữ nhất quán quan điểm (1.5.0) | **Tham gia ý kiến:** mỗi đoạn dự thảo được tra tiền lệ riêng – thẻ tri thức của văn bản đơn vị đã ban hành gần nhất (quan điểm, kiến nghị kèm câu trích nguyên văn). Mô hình ưu tiên ý kiến nhất quán; ý kiến **khác quan điểm đã nêu** phải ghi lý do (`lech_tien_le`) → cảnh báo cho cán bộ, bản kèm nguồn liệt kê "nhất quán / khác quan điểm" từng ý | Chỉ tham khảo, không thay căn cứ pháp lý |
+| Đánh giá văn bản mới (1.5.0) | **Phân tích văn bản:** bước *Nhận định, đề xuất* – chương trình tra điều, khoản [L] trong kho văn bản chuẩn và tiền lệ [T] (thẻ tri thức), mô hình lập luận một lượt: văn bản yêu cầu gì → luật quy định gì → đơn vị đã xử lý thế nào → nhận định, đề xuất. Nhãn [L], [T] không có thật bị loại; nguyên văn điều luật, tiền lệ ở Phụ lục B của báo cáo | Thẻ tri thức chưa trích → dùng đoạn văn gần nhất |
+| Học cách viết của đơn vị | **Soạn thảo:** tiền lệ (thẻ tri thức) cùng chủ đề đưa vào nguồn; mẫu câu đơn vị hay dùng cho loại văn bản (bộ văn phong) đưa vào chỉ thị viết từng phần; kiến nghị của công văn tham gia ý kiến cũng dùng bộ văn phong công văn | Không chép số liệu, thời hạn, tên người của văn bản cũ |
 | Hiển thị cho cán bộ | Màn hình duyệt ý kiến có mục "Ý kiến đơn vị đã tham gia trước đây"; phụ lục làm việc liệt kê tiền lệ | — |
 | Bổ sung kho liên tục | Nút **Đưa vào kho văn bản đã ban hành** trên tác vụ đã hoàn thành (sau khi ký) | Qua hàng chờ kiểm duyệt như mọi tài liệu |
 

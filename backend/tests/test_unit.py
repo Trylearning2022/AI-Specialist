@@ -490,7 +490,7 @@ def test_archive_draft_grouping_per_folder():
     assert items[0]["ban_nhap"] and items[0]["ban_chinh"] == "CV 123 gop y TT chu ky so.docx"
     assert not items[1]["ban_nhap"]
     assert not items[2]["ban_nhap"]  # thư mục khác: không so sánh chéo
-    assert items[3]["ban_nhap"] and "bản nháp" in items[3]["ly_do_nhap"]
+    assert not items[3]["ban_nhap"]  # tệp dự thảo đứng riêng, chưa có số: vẫn là bản dùng làm tiền lệ
     assert is_draft_name("Tờ trình v2.docx") and is_draft_name("CV (1).doc") and not is_draft_name("CV 45-BC.docx")
 
 
@@ -532,3 +532,16 @@ def test_style_bank_generalizes_unit_phrasing():
     assert d["de_nghi"][0]["mau"].startswith("Đề nghị cơ quan chủ trì soạn thảo")
     assert d["ket_thuc"][0]["mau"] == "Trên đây là ý kiến của Cơ quan A, đề nghị Cục X tổng hợp./."
     assert style_text.__doc__  # đưa vào chỉ thị ở giai đoạn 3 (đọc từ CSDL)
+
+
+def test_precedent_name_without_document_number():
+    """Kho thường chỉ lưu tệp dự thảo chưa có số công văn → dẫn theo trích yếu, kèm liên kết và tên tệp gốc."""
+    from services.agent.tien_le import ref_md, ten_van_ban
+    x = {"loai": "cong_van", "so_hieu": "", "title": "V/v tham gia ý kiến dự thảo Thông tư chữ ký số",
+         "ngay_ban_hanh": "", "kinh_gui": ["Cục Chứng thực số"], "co_quan_lien_quan": "Cuc CTS"}
+    assert ten_van_ban(x) == "Công văn V/v tham gia ý kiến dự thảo Thông tư chữ ký số gửi Cục Chứng thực số"
+    x2 = {**x, "so_hieu": "123/CYA-VP", "ngay_ban_hanh": "2026-03-05"}
+    assert ten_van_ban(x2) == "Công văn số 123/CYA-VP ngày 05/03/2026 gửi Cục Chứng thực số"
+    e = {**x, "doc_id": "CV-1", "ten": ten_van_ban(x), "ten_tep": "Du thao CV.docx", "thu_muc": "Cuc CTS/Chu ky so"}
+    assert ref_md(e) == ("[Công văn V/v tham gia ý kiến dự thảo Thông tư chữ ký số gửi Cục Chứng thực số](/tai-lieu?xem=CV-1)"
+                         " – tệp “Du thao CV.docx” (Cuc CTS/Chu ky so)")

@@ -36,6 +36,8 @@ from aicommon.text import content_tokens, nfc, numbers, truncate_tokens, unaccen
 
 from . import archive as AR
 from . import docs as D
+from . import tien_le as TL
+from .van_phong import style_text
 from .analyze import _norm_so, expired_refs
 from .runner import Ctx
 
@@ -48,7 +50,9 @@ PLAN = [("tiep_nhan", "Tiếp nhận dự thảo, văn bản đề nghị"), ("t
         ("tong_hop", "Lập ý kiến chung, kiến nghị; chờ xác nhận"), ("hoan_thien", "Hoàn thiện công văn, phụ lục")]
 ASPECT_SCHEMA = {"type": "object", "properties": {
     "co_van_de": {"type": "boolean"}, "nhan_xet": {"type": "string"}, "de_nghi_sua": {"type": "string"},
-    "can_cu": {"type": "string"}, "muc_do": {"type": "string", "enum": ["cao", "trung_binh", "thap"]}},
+    "can_cu": {"type": "string"}, "muc_do": {"type": "string", "enum": ["cao", "trung_binh", "thap"]},
+    # 1.5.0: ý kiến khác quan điểm đơn vị đã nêu trong tiền lệ → giải thích ngắn (không bắt buộc)
+    "lech_tien_le": {"type": "string"}},
     "required": ["co_van_de", "nhan_xet", "de_nghi_sua", "can_cu", "muc_do"]}
 KN_SCHEMA = {"type": "object", "properties": {"kien_nghi": {"type": "array", "maxItems": 3, "items": {"type": "string"}}},
              "required": ["kien_nghi"]}
@@ -331,8 +335,9 @@ def review_aspect(ctx: Ctx, h, aspect: dict, pos: list[tuple[str, str]], prec: l
         h.sub(k, len(cands), f"{aspect['ten']} – {c['vi_tri']} ({k}/{len(cands)})")
         law = _legal_context(ctx, c["text"], with_tech=aspect["id"] == "ky_thuat")
         qb = "\n\n".join(f"[Q{j + 1}] {x['ref']}\n{x['text']}" for j, x in enumerate(law)) or "(không tra được quy định liên quan)"
-        pr = [p for s, p in D.rank(c["text"], prec, k=1) if s >= 3.0]
-        prb = f"\n\nÝ KIẾN ĐƠN VỊ ĐÃ THAM GIA TRƯỚC ĐÂY ({pr[0].get('so_hieu') or pr[0].get('title')}):\n{truncate_tokens(pr[0]['text'], 200)}" if pr else ""
+        # tiền lệ theo TỪNG đoạn (1.5.0): thẻ tri thức của văn bản đơn vị đã ban hành gần nhất với nội dung đoạn
+        pr = TL.find(ctx.user, c["text"], k=1, items_per_doc=2) or [p for s, p in D.rank(c["text"], prec, k=1) if s >= 3.0]
+        prb = "\n\n" + TL.block(pr) if pr else ""
         try:
             r = ctx.llm_json([{"role": "system", "content": sys_p},
                               {"role": "user", "content": f"KHÍA CẠNH: {aspect['ten']}\n\nĐOẠN DỰ THẢO ({c['vi_tri']}):\n{c['text']}"
@@ -350,10 +355,17 @@ def review_aspect(ctx: Ctx, h, aspect: dict, pos: list[tuple[str, str]], prec: l
         dn = str(r.get("de_nghi_sua", "")).strip()
         if numbers(dn) - numbers(c["text"] + " " + allowed):
             dn += " *(số liệu cần đối chiếu)*"
+        lech = str(r.get("lech_tien_le") or "").strip() if pr else ""
+        if lech:
+            ctx.warn(f"{aspect['ten']} – {c['vi_tri']}: ý kiến khác quan điểm đơn vị đã nêu tại "
+                     f"{pr[0].get('ten') or pr[0].get('title')} – đề nghị cán bộ xem xét.")
         out.append({"khia_canh": aspect["id"], "vi_tri": c["vi_tri"], "trich": c["text"][:600],
                     "nhan_xet": str(r["nhan_xet"]).strip(), "de_nghi_sua": dn, "can_cu": cc,
                     "muc_do": r.get("muc_do", "trung_binh"), "boi": "mo_hinh",
-                    "nguon_tra_cuu": [{k2: x[k2] for k2 in ("title", "so_hieu", "vi_tri")} for x in law]})
+                    "nguon_tra_cuu": [{k2: x[k2] for k2 in ("title", "so_hieu", "vi_tri")} for x in law],
+                    "tien_le": [{k2: p.get(k2) for k2 in ("ten", "doc_id", "title", "items", "ten_tep", "thu_muc", "link")}
+                                for p in pr],
+                    "lech_tien_le": lech})
     return out
 
 
@@ -419,7 +431,7 @@ def run(ctx: Ctx):
 
     prec = st.get("precedents")
     if prec is None:
-        prec = AR.precedents(ctx.user, f"tham gia ý kiến {st['ten']}", k=max(2, S.agent_precedents))
+        prec = TL.find(ctx.user, f"tham gia ý kiến {st['ten']}", k=max(2, S.agent_precedents))
         ctx.save_state(precedents=prec)
 
     for sid in ("nhiem_vu", "ky_thuat"):
@@ -514,7 +526,8 @@ def _recommendations(ctx: Ctx, ten: str, items: list[dict], prec: list[dict]) ->
         return []
     lines = "\n".join(f"- [{m['khia_canh']}] {m['vi_tri']}: {m['nhan_xet']}" for m in serious[:10])
     try:
-        r = ctx.llm_json([{"role": "system", "content": prompt("soan-phan") + "\n\n" + AR.style_block(prec, 1)
+        r = ctx.llm_json([{"role": "system", "content": prompt("soan-phan") + "\n\n" + TL.block(prec[:2])
+                           + "\n\n" + style_text("cong_van")
                            + "\n\nNhiệm vụ: nêu 0–3 kiến nghị đối với cơ quan chủ trì soạn thảo, chỉ khi các ý kiến dưới đây "
                              "cho thấy cần một việc ngoài sửa câu chữ (ví dụ lấy ý kiến Ban Cơ yếu Chính phủ về nội dung mật mã, "
                              "bổ sung quy định về bảo vệ bí mật nhà nước). Không lặp lại từng ý kiến; không có thì trả danh sách rỗng."},
@@ -592,9 +605,24 @@ def compose(inp: dict, sk: dict, cfg: dict, ten: str, cv: dict, final: dict, ref
                   f"{'Hết hiệu lực' if r['het_hieu_luc'] else (r.get('trang_thai') or '')} |" for r in refs] + [""]
     if prec:
         workp += ["**Văn bản đơn vị đã ban hành có nội dung tương tự (tiền lệ):**", ""] + [
-            f"- {p.get('so_hieu') or p.get('title')} – {p.get('title')}" for p in prec] + [""]
+            f"- {_prec_ref(p)}" for p in prec] + [""]
+    with_prec = [m for m in final.get("muc", []) if m.get("chon", True) and m.get("tien_le")]
+    if with_prec:
+        workp += ["**Ý kiến có tiền lệ của đơn vị:**", ""]
+        for m in with_prec:
+            p = m["tien_le"][0]
+            workp.append(f"- {m['vi_tri']}: tiền lệ {_prec_ref(p)}"
+                         + (f" – **khác quan điểm đã nêu:** {m['lech_tien_le']}" if m.get("lech_tien_le") else " – nhất quán"))
+        workp.append("")
     ban_kem = "\n".join([note, "", header, "", *work, *footer, *table, *workp])
     return ban_sach, ban_kem
+
+
+def _prec_ref(p: dict) -> str:
+    """Dẫn tiền lệ: tên theo số hiệu hoặc trích yếu, liên kết mở toàn văn, tên tệp gốc (tiền lệ kiểu cũ: tên, tiêu đề)."""
+    if p.get("ten") and p.get("doc_id"):
+        return TL.ref_md(p)
+    return f"{p.get('so_hieu') or p.get('title')} – {p.get('title')}"
 
 
 def _item_text(m: dict) -> str:

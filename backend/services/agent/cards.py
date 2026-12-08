@@ -109,6 +109,7 @@ def sync_registry() -> dict:
             kg = meta.get("kinh_gui") or []
             c.kinh_gui, c.nguoi_ky = kg if isinstance(kg, list) else [str(kg)], str(meta.get("nguoi_ky") or "")[:120]
             c.ban_nhap = bool(meta.get("ban_nhap"))
+            c.ten_tep, c.thu_muc = str(meta.get("ten_tep") or "")[:300], str(meta.get("thu_muc") or "")[:500]
             if c.ban_nhap:
                 c.status, c.reason = THE_BO_QUA, "Bản nháp, bản trung gian – không dùng làm tiền lệ"
                 n_skip += 1
@@ -223,6 +224,7 @@ def card_out(c: KnowledgeCard, full: bool = True) -> dict:
          "loai": c.loai, "ngay_ban_hanh": c.ngay_ban_hanh, "do_mat": c.do_mat, "co_quan_lien_quan": c.co_quan_lien_quan,
          "chu_de": c.chu_de, "kinh_gui": c.kinh_gui, "ban_nhap": c.ban_nhap, "khong_dung": c.khong_dung,
          "van_de": c.van_de, "tom_tat": c.tom_tat, "edited_by": c.edited_by, "updated_at": c.updated_at,
+         "ten_tep": c.ten_tep, "thu_muc": c.thu_muc, "link": f"/tai-lieu?xem={c.doc_id}",
          "so_quan_diem": len(c.quan_diem or []), "so_kien_nghi": len(c.kien_nghi or [])}
     if full:
         d.update(quan_diem=c.quan_diem, kien_nghi=c.kien_nghi, can_cu=c.can_cu, nguoi_ky=c.nguoi_ky)

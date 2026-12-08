@@ -34,6 +34,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { has } from '../auth'
 import { render, DO_MAT, LOAI } from '../md'
@@ -41,8 +42,14 @@ import { confirmBox, toast } from '../ui'
 import Icon from '../components/Icon.vue'
 import PageHeader from '../components/PageHeader.vue'
 
+const route = useRoute()
 const docs = ref([]), q = ref(''), loai = ref(''), track = ref(''), cur = ref(null), curMd = ref('')
-onMounted(load)
+onMounted(async () => {
+  await load()
+  // liên kết từ báo cáo, công văn (tiền lệ trong kho văn bản đã ban hành): /tai-lieu?xem=<doc_id>
+  const id = route.query.xem
+  if (id) view(docs.value.find((d) => d.doc_id === id) || { doc_id: String(id), title: String(id) })
+})
 async function load() { docs.value = await api.get('/ingest/documents', { q: q.value, loai: loai.value, track: track.value }) }
 async function view(d) { cur.value = d; curMd.value = (await api.get(`/ingest/documents/${d.doc_id}/markdown`)).replace(/^---[\s\S]*?\n---\n/, '') }
 async function revoke(d) {

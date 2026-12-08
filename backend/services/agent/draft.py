@@ -23,8 +23,14 @@ from services.orchestrator.verifier import verify_a
 
 from . import archive as AR
 from . import docs as D
+from . import tien_le as TL
 from .criteria import get_draft_template
 from .runner import Ctx
+from .van_phong import style_text
+
+# Mẫu văn bản (skills/soan-*) → loại văn bản trong kho để lấy bộ văn phong (agent/van_phong.py)
+LOAI_MAU = {"soan-to-trinh": "to_trinh", "soan-ke-hoach": "ke_hoach", "soan-bao-cao-de-xuat": "bao_cao",
+            "soan-cong-van-gop-y": "cong_van"}
 
 log = logging.getLogger("agent.draft")
 S = get_settings()
@@ -63,10 +69,13 @@ def _sources(ctx: Ctx) -> list[dict]:
                         "section_id": x.get("section_id")})
     except ServiceError as e:
         ctx.warn(f"Không tra được tài liệu nội bộ: {e.detail}")
-    # Tiền lệ: văn bản đơn vị đã ban hành cùng chủ đề (tham khảo cách viết, quan điểm – không phải căn cứ pháp lý)
-    for x in AR.precedents(ctx.user, q, k=S.agent_precedents):
-        if not any(o.get("section_id") == x.get("section_id") for o in out):
-            out.append(x)
+    # Tiền lệ (1.5.0): quan điểm, kiến nghị đơn vị đã nêu trong văn bản đã ban hành cùng chủ đề – thẻ tri thức có câu
+    # trích nguyên văn (tham khảo quan điểm, cách viết – không phải căn cứ pháp lý)
+    for x in TL.find(ctx.user, q, k=S.agent_precedents):
+        out.append({"nguon": "VBD", "title": x["ten"], "so_hieu": x.get("so_hieu"), "doc_id": x["doc_id"],
+                    "ref_md": TL.ref_md(x),
+                    "breadcrumb": "quan điểm, kiến nghị đã nêu" if x["kieu"] == "the" else (x.get("breadcrumb") or ""),
+                    "text": x["text"]})
     for did in inp.get("doc_ids") or []:
         try:
             d = D.load_registered(ctx.user, did, "")
@@ -163,6 +172,9 @@ def run(ctx: Ctx):
             sys_p = prompt("chinh-sach") + "\n\n" + prompt("soan-phan") + "\n\n" + tpl["body"]
             if domain_context():
                 sys_p += "\n\n" + domain_context()
+            vp = style_text(LOAI_MAU.get(tpl["name"], ""))  # mẫu câu đơn vị hay dùng cho loại văn bản này (1.5.0)
+            if vp:
+                sys_p += "\n\n" + vp
             terms = glossary_hits(inp.get("chu_de", ""), inp.get("muc_dich", ""))
             if terms:
                 sys_p += "\n\nTHUẬT NGỮ:\n" + "\n".join(f"- {t}: {d}" for t, d in terms)
@@ -251,7 +263,8 @@ def compose(inp: dict, tpl: dict, outline: list[dict], written: dict, sources: l
     note = f"> *{DRAFT_NOTE}.*"
     full = "\n".join([note, "", header, "", *body, *footer])
     refs = ["", "---", "## Phụ lục căn cứ (bản làm việc – không đưa vào văn bản ban hành)", ""] + [
-        f"- [{s['label']}] {s['title']} › {s['breadcrumb']}" + (f" ({s['so_hieu']})" if s.get("so_hieu") else "")
+        f"- [{s['label']}] " + (s["ref_md"] if s.get("ref_md") else f"{s['title']} › {s['breadcrumb']}"
+                                 + (f" ({s['so_hieu']})" if s.get("so_hieu") else ""))
         + {"B": " – văn bản chuẩn", "VB": " – tài liệu người dùng cung cấp",
            "VBD": " – văn bản đơn vị đã ban hành (tiền lệ, không phải căn cứ pháp lý)"}.get(s["nguon"], " – tài liệu nội bộ")
         for s in sources]

@@ -49,7 +49,8 @@ def test_analyze_uploaded_document_report_with_verified_quotes():
         "upload_id": uid, "yeu_cau": "Đơn vị phải làm gì với thiết bị hư hỏng?"}}).json()
     t = wait_task(t["id"])
     assert t["status"] == "xong", t
-    assert [p["id"] for p in t["plan"]] == ["tiep_nhan", "cau_truc", "tom_tat", "doi_chieu", "tieu_chi", "bao_cao", "kiem_chung"]
+    assert [p["id"] for p in t["plan"]] == ["tiep_nhan", "cau_truc", "tom_tat", "doi_chieu", "tieu_chi", "nhan_dinh",
+                                            "bao_cao", "kiem_chung"]
     assert all(p["status"] == "xong" for p in t["plan"]) and t["progress"] == 100
     a = t["artifacts"]
     # trích xuất bằng chương trình: thời hạn, nhiệm vụ, văn bản viện dẫn
@@ -63,10 +64,18 @@ def test_analyze_uploaded_document_report_with_verified_quotes():
     assert a["results"][0]["id"] == "yc"  # câu hỏi riêng của người dùng là tiêu chí đầu tiên
     assert any(not r["goi_mo_hinh"] for r in a["results"])  # tiêu chí không liên quan: không gọi mô hình
     md = t["result"]
-    for h in ("## I. Tóm tắt", "## II. Các vấn đề liên quan", "## III. Nhiệm vụ, thời hạn", "## IV. Đối chiếu",
-              "## V. Điểm cần lưu ý", "88/HD-XYZ"):
+    for h in ("## I. Tóm tắt", "## II. Nhận định chung", "## III. Vấn đề trọng tâm và đề xuất", "## IV. Nhiệm vụ, thời hạn",
+              "## V. Đối chiếu", "## VI. Điểm cần lưu ý", "## Phụ lục A. Kết quả rà soát theo bộ tiêu chí", "88/HD-XYZ"):
         assert h in md, h
     assert any("trích dẫn không có trong văn bản" in w for w in t["warnings"])
+    # 1.5.0: nhận định tổng hợp – nhãn bịa (L9) bị loại, số liệu bịa được đánh dấu; nhãn thật dẫn tới điều luật
+    nd = a["nhan_dinh"]
+    assert nd["nhan_dinh_chung"] and nd["van_de"][0]["ten"] == "Rà soát cấp chứng thư số"
+    assert "L9" not in nd["van_de"][0]["can_cu"] and "[L9]" not in md
+    assert "8888 ngày. *(số liệu cần đối chiếu)*" in md
+    assert any("nhãn không có trong nguồn" in w for w in t["warnings"])
+    if a["law"]:
+        assert "L1" in nd["van_de"][0]["can_cu"] and "## Phụ lục B" in md
     # chủ sở hữu mới xem được
     assert c.get(f"/api/agent/tasks/{t['id']}", headers=H("kiemduyet1")).status_code == 404
 
@@ -412,6 +421,13 @@ def _archive(tmp_path, tag: str):
           ["Nơi nhận:", "- Như trên;", "- Lưu: VT."])
     _docx(root / "Cuc Chung thuc so" / "Chu ky so" / "CV gop y chu ky so.docx", body + ["Trân trọng."],
           ["Nơi nhận:", "- Như trên;", "- Lưu: VT, P1.", "M"])
+    # tệp dự thảo đứng riêng, chưa có số công văn (kiểu phổ biến trong kho của đơn vị) → vẫn dùng làm tiền lệ
+    _docx(root / "Cuc Chung thuc so" / "Ke hoach" / "Du thao CV gop y ke hoach.docx",
+          ["CƠ QUAN A", "Số:      /CYA-VP", "V/v tham gia ý kiến dự thảo Kế hoạch triển khai chữ ký số chuyên dùng",
+           "Kính gửi: Cục Chứng thực số",
+           f"Cơ quan A nhất trí với dự thảo Kế hoạch (mã {tag}); đề nghị bổ sung nhiệm vụ tập huấn sử dụng chữ ký số "
+           "cho cán bộ làm công tác văn thư và phân công rõ đơn vị chủ trì hướng dẫn kỹ thuật tại từng cơ quan."],
+          ["Nơi nhận:", "- Như trên;", "- Lưu: VT."])
     (root / "Cuc Chung thuc so" / "Chu ky so" / "~$CV tam.docx").write_bytes(b"x")
     (root / "Cuc Chung thuc so" / "ghi-chu.pdf").write_bytes(b"%PDF-1.4")
     return root
@@ -428,6 +444,9 @@ def _test_import_archive(root, report, tag, main) -> tuple[str, str]:
     assert final["do_mat"] == "1" and final["ban_nhap"] == "" and final["loai"] == "cong_van"
     assert final["kinh_gui"] == "Cục Chứng thực số" and final["nguoi_ky"] == "Nguyễn Văn An"
     assert draft["ban_nhap"] == "có" and draft["ban_chinh"] == "CV gop y chu ky so.docx"
+    single = rows["Cuc Chung thuc so/Ke hoach/Du thao CV gop y ke hoach.docx"]
+    assert single["trang_thai"] == "da_duyet" and single["ban_nhap"] == "" and single["so_hieu"] == ""
+    assert single["chu_de"] == "Ke hoach" and single["loai"] == "cong_van"
     assert rows["Cuc Chung thuc so/Chu ky so/~$CV tam.docx"]["trang_thai"] == "bo_qua"
     assert rows["Cuc Chung thuc so/ghi-chu.pdf"]["trang_thai"] == "bo_qua"  # mặc định chỉ nạp .docx, .doc
     j = c.get(f"/api/ingest/jobs/{final['job_id']}", headers=H("kiemduyet1")).json()
@@ -487,3 +506,40 @@ def test_knowledge_cards_extracted_verified_and_style_bank(tmp_path):
     de_nghi = sty["cong_van"]["data"].get("de_nghi") or []
     assert de_nghi and all(tag not in e["mau"] for e in de_nghi)
     assert any(e["mau"].startswith("Đề nghị thống nhất thuật ngữ") for e in de_nghi)
+
+
+def test_analysis_and_gopy_use_knowledge_card_precedents(tmp_path):
+    """1.5.0: phân tích, tham gia ý kiến dùng thẻ tri thức (quan điểm, kiến nghị kèm nguyên văn) làm tiền lệ."""
+    from tools.import_archive import main
+    tag = str(int(time.time()) + 13)
+    final_id, _ = _test_import_archive(_archive(tmp_path, tag), tmp_path / "bc.csv", tag, main)
+    def card_status():  # thẻ chưa có (lượt chạy nền chưa đồng bộ sổ đăng ký) → coi như đang chờ
+        return c.get(f"/api/agent/cards/{final_id}", headers=H("kiemduyet1")).json().get("status", "cho")
+
+    for _ in range(4):
+        c.post("/api/agent/cards/run", headers=H("kiemduyet1"))
+        t0 = time.time()
+        while time.time() - t0 < 120 and card_status() == "cho":
+            time.sleep(2)
+        if card_status() == "xong":
+            break
+    assert card_status() == "xong"
+    doc = (f"KẾ HOẠCH\nKiểm tra hiệu lực chứng thư số trước khi ký năm 2027\n\nSố: {tag[-3:]}/KH-BTM\n\n"
+           "## I. NỘI DUNG\n\n1. Phòng Kỹ thuật chủ trì kiểm tra hiệu lực chứng thư số trước khi ký văn bản điện tử; "
+           "thu hồi chứng thư số khi cán bộ chuyển công tác, thiết bị lưu khóa bí mật bị mất, hư hỏng.\n\n"
+           f"2. Tổ chức cung cấp dịch vụ chứng thực chữ ký số chuyên dùng phối hợp thực hiện (mã {tag}).\n")
+    r = c.post("/api/agent/uploads", headers=H("kiemduyet1"), files={"file": ("kh-cts.md", doc.encode(), "text/markdown")})
+    uid = r.json()["id"]
+    t = c.post("/api/agent/tasks", headers=H("kiemduyet1"), json={"kind": "phan_tich", "input": {"upload_id": uid}}).json()
+    t = wait_task(t["id"], until=("xong", "loi"), user="kiemduyet1", timeout=300)
+    assert t["status"] == "xong", t
+    tl = t["artifacts"]["tien_le"]
+    assert tl and any(x["kieu"] == "the" and x["items"] for x in tl), tl   # tiền lệ là thẻ tri thức, có ý quan điểm/kiến nghị
+    assert "(tiền lệ)" in t["result"] and "## Phụ lục B" in t["result"] and "[T1]" in t["result"]
+    assert "](/tai-lieu?xem=" in t["result"]                       # tiền lệ có liên kết mở toàn văn
+    assert all(x.get("link") for x in tl) and any(x.get("ten_tep") for x in tl if x["kieu"] == "the")
+    # người không đủ cấp độ: không thấy tiền lệ từ văn bản Mật
+    uid2 = c.post("/api/agent/uploads", headers=H("canbo"), files={"file": ("kh-cts2.md", doc.encode(), "text/markdown")}).json()["id"]
+    t2 = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "phan_tich", "input": {"upload_id": uid2}}).json()
+    t2 = wait_task(t2["id"], until=("xong", "loi"), timeout=300)
+    assert t2["status"] == "xong" and final_id not in {x["doc_id"] for x in t2["artifacts"]["tien_le"]}

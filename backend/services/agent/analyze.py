@@ -8,7 +8,11 @@ Kế hoạch (cố định, chạy nền, hiển thị tiến trình từng bư�
     4 doi_chieu   Đối chiếu cơ sở tri thức      chương trình  (kho văn bản chuẩn: viện dẫn, hiệu lực; tài liệu liên quan)
     5 tieu_chi    Áp bộ tiêu chí ngành          mô hình       (mỗi tiêu chí: tìm đoạn liên quan → nhận định có trích dẫn;
                                                                không có đoạn liên quan → "không đề cập", không gọi mô hình)
-    6 bao_cao     Lập báo cáo theo mẫu          chương trình  (khung báo cáo cố định, không để mô hình tự dàn trang)
+    5b nhan_dinh  Nhận định, đề xuất (1.5.0)    mô hình       (một lượt: lập luận theo điều luật [L] tra từ kho văn bản chuẩn
+                                                               và tiền lệ [T] – thẻ tri thức kho văn bản đã ban hành;
+                                                               chương trình loại nhãn không có thật, đánh dấu số liệu lạ)
+    6 bao_cao     Lập báo cáo theo mẫu          chương trình  (nhận định chung → vấn đề trọng tâm, đề xuất → nhiệm vụ →
+                                                               đối chiếu → lưu ý; bảng tiêu chí và nguồn ở phụ lục)
     7 kiem_chung  Kiểm chứng                   chương trình  (trích dẫn có thật trong văn bản; số liệu có nguồn)
 
 Điểm tinh chỉnh: AGENT_PART_TOKENS, AGENT_MAX_CRITERIA (aicommon/config.py); bộ tiêu chí trong skills/phan-tich-*;
@@ -27,6 +31,7 @@ from aicommon.text import nfc, numbers, truncate_tokens
 from . import docs as D
 from .criteria import get_criteria_set
 from .runner import Ctx
+from .tien_le import ref_md
 
 log = logging.getLogger("agent.analyze")
 S = get_settings()
@@ -54,8 +59,19 @@ def relevant(c: dict, doc_lower: str, top: list) -> bool:
 
 PLAN = [("tiep_nhan", "Tiếp nhận, chuyển đổi văn bản"), ("cau_truc", "Phân tích cấu trúc, trích xuất thời hạn, nhiệm vụ"),
         ("tom_tat", "Tóm tắt từng phần và toàn văn"), ("doi_chieu", "Đối chiếu cơ sở tri thức của đơn vị"),
-        ("tieu_chi", "Áp bộ tiêu chí phân tích của ngành"), ("bao_cao", "Lập báo cáo phân tích"),
-        ("kiem_chung", "Kiểm chứng trích dẫn, số liệu")]
+        ("tieu_chi", "Áp bộ tiêu chí phân tích của ngành"),
+        ("nhan_dinh", "Nhận định, đề xuất theo luật và tiền lệ của đơn vị"),
+        ("bao_cao", "Lập báo cáo phân tích"), ("kiem_chung", "Kiểm chứng trích dẫn, số liệu")]
+# 1.5.0: bước nhận định tổng hợp – một lượt gọi mô hình, dẫn nhãn [L] (luật) và [T] (tiền lệ) do chương trình kiểm tra
+JUDGE_SCHEMA = {"type": "object", "properties": {
+    "nhan_dinh_chung": {"type": "string"},
+    "van_de": {"type": "array", "maxItems": 5, "items": {"type": "object", "properties": {
+        "ten": {"type": "string"}, "phan_tich": {"type": "string"}, "de_xuat": {"type": "string"},
+        "can_cu": {"type": "array", "maxItems": 4, "items": {"type": "string"}}},
+        "required": ["ten", "phan_tich", "de_xuat", "can_cu"]}},
+    "luu_y": {"type": "array", "maxItems": 3, "items": {"type": "string"}}},
+    "required": ["nhan_dinh_chung", "van_de", "luu_y"]}
+_LABEL = re.compile(r"\[?\b([LT]\d{1,2})\b\]?")
 
 PART_SCHEMA = {"type": "object", "properties": {
     "y_chinh": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
@@ -256,6 +272,13 @@ def run(ctx: Ctx):
             ctx.save_state(criteria={"name": cs["name"] if cs else "", "description": cs["description"] if cs else ""},
                            results=results)
 
+    # ---------------------------------------------------------------- 5b. Nhận định, đề xuất (luật + tiền lệ)
+    if not ctx.done("nhan_dinh"):
+        with ctx.step("nhan_dinh", "Đang tra điều luật, tiền lệ của đơn vị và lập nhận định…") as h:
+            j = judge(ctx, doc, st)
+            h.out(f"{len(j['van_de'])} vấn đề trọng tâm · {len(j['law'])} điều, khoản · {len(j['tien_le'])} tiền lệ")
+            ctx.save_state(judge=j)
+
     # ---------------------------------------------------------------- 6. Lập báo cáo (chương trình)
     with ctx.step("bao_cao", "Đang lập báo cáo theo mẫu…") as h:
         md = build_report(doc, st, ctx.user.name or ctx.user.username)
@@ -263,7 +286,10 @@ def run(ctx: Ctx):
 
     # ---------------------------------------------------------------- 7. Kiểm chứng
     with ctx.step("kiem_chung", "Đang đối chiếu số liệu trong báo cáo với văn bản…") as h:
-        allowed = doc.markdown + " ".join(x["text"] for x in st.get("related", [])) + str(st.get("stats", {}))
+        jd = st.get("judge") or {}
+        allowed = doc.markdown + " ".join(x["text"] for x in st.get("related", [])) + str(st.get("stats", {})) \
+            + " ".join(x["text"] + " " + x["ref"] for x in jd.get("law", [])) \
+            + " ".join(x["text"] for x in jd.get("tien_le", []))
         stray = sorted(numbers(re.sub(r"(?m)^\s*(#+\s*)?[IVX\d]+[.)]\s", " ", md)) - numbers(allowed)
                        - {str(i) for i in range(0, 32)})
         if stray:
@@ -272,7 +298,67 @@ def run(ctx: Ctx):
     ctx.finish(md, {"summary": st.get("summary"), "results": st.get("results"), "deadlines": st.get("deadlines"),
                     "assignments": st.get("assignments"), "refs": st.get("refs_out"), "related": [
                         {k: v for k, v in r.items() if k != "text"} for r in st.get("related", [])],
-                    "stats": st.get("stats"), "meta": doc.meta, "criteria": st.get("criteria")})
+                    "stats": st.get("stats"), "meta": doc.meta, "criteria": st.get("criteria"),
+                    "nhan_dinh": {k: v for k, v in (st.get("judge") or {}).items() if k not in ("law", "tien_le")},
+                    "law": [{k: x.get(k) for k in ("label", "ref", "so_hieu", "section_id")} for x in (st.get("judge") or {}).get("law", [])],
+                    "tien_le": [{k: x.get(k) for k in ("ten", "doc_id", "so_hieu", "title", "kieu", "items",
+                                                       "ten_tep", "thu_muc", "link")}
+                                for x in (st.get("judge") or {}).get("tien_le", [])]})
+
+
+def judge(ctx: Ctx, doc: D.Doc, st: dict) -> dict:
+    """Nhận định tổng thể: chương trình tra [L] điều luật (kho văn bản chuẩn) và [T] tiền lệ (thẻ tri thức kho văn bản
+    đã ban hành) theo các vấn đề nổi bật, mô hình lập luận trong MỘT lượt gọi; chương trình loại nhãn không có thật,
+    đánh dấu số liệu lạ. Lỗi mô hình → báo cáo dùng nhận định theo tiêu chí như trước."""
+    from . import tien_le as TL
+    sm = st.get("summary", {})
+    yes = sorted([r for r in st.get("results", []) if r.get("de_cap")], key=lambda r: {"cao": 0, "trung_binh": 1}.get(r["muc_do_kq"], 2))
+    topic = " ".join([doc.title, *sm.get("noi_dung_chinh", [])[:3]])
+    law = TL.law(ctx.user, topic + " " + " ".join(r["hoi"][:80] for r in yes[:2]), k=3)
+    prec = TL.find(ctx.user, topic, k=S.agent_precedents + 1)
+    out = {"nhan_dinh_chung": "", "van_de": [], "luu_y": [], "law": law, "tien_le": prec}
+    if not yes and not sm.get("noi_dung_chinh"):
+        return out
+    labels = {x["label"] for x in law} | {f"T{i + 1}" for i in range(len(prec))}
+    findings = "\n".join(f"- [{MUC_DO.get(r['muc_do_kq'], '')}] {r['nhom']}: {r['nhan_dinh']}"
+                         + (f" (căn cứ đối chiếu: {r['can_cu']})" if r.get("can_cu") else "") for r in yes[:8]) or "(không có)"
+    lb = "\n\n".join(f"[{x['label']}] {x['ref']}\n{x['text']}" for x in law) or "(không tra được điều, khoản liên quan)"
+    sys_p = prompt("phan-tich-nhan-dinh")
+    dctx = domain_context()
+    if dctx:
+        sys_p += "\n\n" + dctx
+    user = (f"VĂN BẢN: {doc.title}\n\nTÓM TẮT: {sm.get('tom_tat') or ''}\n" + "\n".join(f"- {x}" for x in sm.get("noi_dung_chinh", []))
+            + f"\n\nPHÁT HIỆN THEO BỘ TIÊU CHÍ:\n{findings}\n\nQUY ĐỊNH:\n{lb}\n\n"
+            + (TL.block(prec) or "TIỀN LỆ CỦA ĐƠN VỊ: (chưa có văn bản tương tự trong kho)"))
+    try:
+        r = ctx.llm_json([{"role": "system", "content": sys_p}, {"role": "user", "content": user}],
+                         JUDGE_SCHEMA, task="phan-tich-nhan-dinh", max_tokens=1400)
+    except LLMError as e:
+        ctx.warn(f"Không lập được nhận định tổng hợp ({e}); báo cáo dùng nhận định theo từng tiêu chí.")
+        return out
+    allowed = doc.markdown + " " + " ".join(x["text"] + " " + x["ref"] for x in law) + " " + dctx
+    bad_labels = set()
+
+    def clean(text: str) -> str:
+        def keep(m):
+            if m.group(1) in labels:
+                return f"[{m.group(1)}]"
+            bad_labels.add(m.group(1))
+            return ""
+        t = _LABEL.sub(keep, str(text or "")).strip()
+        return t + (" *(số liệu cần đối chiếu)*" if numbers(t) - numbers(allowed) else "")
+
+    out["nhan_dinh_chung"] = clean(r.get("nhan_dinh_chung"))
+    for v in r.get("van_de") or []:
+        cc = [x.strip("[] ") for x in v.get("can_cu") or []]
+        ok = [x for x in dict.fromkeys(cc) if x in labels]
+        bad_labels |= {x for x in cc if x and x not in labels}
+        out["van_de"].append({"ten": str(v.get("ten") or "").strip(), "phan_tich": clean(v.get("phan_tich")),
+                              "de_xuat": clean(v.get("de_xuat")), "can_cu": ok})
+    out["luu_y"] = [clean(x) for x in r.get("luu_y") or [] if str(x).strip()]
+    if bad_labels:
+        ctx.warn("Nhận định dẫn nhãn không có trong nguồn (đã loại): " + ", ".join(sorted(bad_labels)))
+    return out
 
 
 def _norm_so(s: str) -> str:
@@ -324,28 +410,39 @@ def build_report(doc: D.Doc, st: dict, author: str) -> str:
     yes = [r for r in res if r["de_cap"]]
     order = {"cao": 0, "trung_binh": 1, "thap": 2}
     yes.sort(key=lambda r: order.get(r["muc_do_kq"], 3))
-    L += ["", "## II. Các vấn đề liên quan đến ngành", ""]
-    if yes:
-        L += ["| TT | Nhóm | Tiêu chí | Mức độ | Nhận định |", "|---|---|---|---|---|"]
-        L += [f"| {i} | {_esc(r['nhom'])} | {_esc(r['hoi'])} | {MUC_DO.get(r['muc_do_kq'], '')} | {_esc(r['nhan_dinh'])} |"
-              for i, r in enumerate(yes, 1)]
-        L += ["", "### Chi tiết và căn cứ", ""]
-        for i, r in enumerate(yes, 1):
-            L += [f"**{i}. {r['hoi']}** — mức độ: {MUC_DO.get(r['muc_do_kq'], '')}", "", r["nhan_dinh"], ""]
-            if r.get("can_cu"):
-                L += [f"*Căn cứ đối chiếu:* {r['can_cu']}", ""]
-            for q in r["trich_dan"]:
-                L.append(f"> “{q.strip()}”")
-            if r["vi_tri"]:
-                L.append(f"\n*Vị trí trong văn bản:* {'; '.join(r['vi_tri'])}")
-            if r.get("kb"):
-                L.append("*Liên quan cơ sở tri thức:* " + "; ".join(
-                    f"{k.get('so_hieu') or k.get('title')} ({k.get('breadcrumb')})" for k in r["kb"]))
-            L.append("")
-    else:
-        L += ["Không xác định được vấn đề liên quan theo bộ tiêu chí đã áp dụng.", ""]
+    jd = st.get("judge") or {}
+    law, prec = jd.get("law", []), jd.get("tien_le", [])
+    names = {x["label"]: x["ref"] for x in law} | {f"T{i + 1}": f"{p['ten']} (tiền lệ)" for i, p in enumerate(prec)}
 
-    L += ["## III. Nhiệm vụ, thời hạn (trích xuất từ văn bản)", ""]
+    # ---- II. Nhận định chung (1.5.0: lập luận theo luật và tiền lệ; dự phòng: tổng hợp từ bộ tiêu chí)
+    L += ["", "## II. Nhận định chung", ""]
+    if jd.get("nhan_dinh_chung"):
+        L += [jd["nhan_dinh_chung"], ""]
+    elif yes:
+        cao = sum(1 for r in yes if r["muc_do_kq"] == "cao")
+        L += [f"Văn bản có {len(yes)} nội dung liên quan đến công tác của ngành theo bộ tiêu chí"
+              + (f", trong đó {cao} nội dung mức độ cao" if cao else "") + " – chi tiết tại mục III và Phụ lục A.", ""]
+    else:
+        L += ["Văn bản không có nội dung liên quan trực tiếp đến công tác của ngành theo bộ tiêu chí đã áp dụng.", ""]
+
+    # ---- III. Vấn đề trọng tâm và đề xuất
+    L += ["## III. Vấn đề trọng tâm và đề xuất", ""]
+    if jd.get("van_de"):
+        for i, v in enumerate(jd["van_de"], 1):
+            L += [f"### {i}. {v['ten']}", "", v["phan_tich"], ""]
+            if v.get("de_xuat"):
+                L += [f"**Đề xuất:** {v['de_xuat']}", ""]
+            if v.get("can_cu"):
+                L += ["*Căn cứ, tiền lệ:* " + "; ".join(f"[{x}] {names.get(x, '')}" for x in v["can_cu"]), ""]
+    elif yes:  # dự phòng: nhận định, đề xuất theo từng tiêu chí
+        for i, r in enumerate(yes[:6], 1):
+            L += [f"### {i}. {r['nhom']} — mức độ {MUC_DO.get(r['muc_do_kq'], '').lower()}", "", r["nhan_dinh"], ""]
+            if r.get("de_xuat"):
+                L += [f"**Đề xuất (tham khảo):** {r['de_xuat']}", ""]
+    else:
+        L += ["Không có vấn đề cần đề xuất.", ""]
+
+    L += ["## IV. Nhiệm vụ, thời hạn (trích xuất từ văn bản)", ""]
     asg, dl = st.get("assignments", []), st.get("deadlines", [])
     if asg:
         L += ["**Nhiệm vụ được giao:**", ""] + [f"- **{_esc(a['chu_the'])}** {a['hanh_dong']}: {a['cau']} *({a['vi_tri']})*"
@@ -355,7 +452,7 @@ def build_report(doc: D.Doc, st: dict, author: str) -> str:
     if not asg and not dl:
         L += ["Không trích xuất được nhiệm vụ hoặc thời hạn cụ thể.", ""]
 
-    L += ["## IV. Đối chiếu cơ sở tri thức của đơn vị", ""]
+    L += ["## V. Đối chiếu cơ sở tri thức của đơn vị", ""]
     refs = st.get("refs_out", [])
     if refs:
         L += ["| Văn bản viện dẫn | Trong kho văn bản chuẩn | Hiệu lực |", "|---|---|---|"]
@@ -369,15 +466,20 @@ def build_report(doc: D.Doc, st: dict, author: str) -> str:
                     f" (thay thế bởi {r['thay_the_boi']})" if r.get("thay_the_boi") else "")
             L.append(f"| {_esc(r['so_hieu'])} | {'Có – ' + _esc(r.get('ten') or '') if r['co_trong_kho'] else 'Chưa có'} | {hl} |")
         L.append("")
+    if prec:
+        L += ["**Văn bản đơn vị đã ban hành có nội dung tương tự (tiền lệ):**", ""] + [
+            f"- [T{i + 1}] {ref_md(p)}" for i, p in enumerate(prec)] + [""]
     rel = st.get("related", [])
     if rel:
         L += ["**Tài liệu nội bộ liên quan:**", ""] + [
             f"- {x.get('title')} › {x.get('breadcrumb')}" + (f" ({x['so_hieu']})" if x.get("so_hieu") else "") for x in rel[:6]] + [""]
-    if not refs and not rel:
+    if not refs and not rel and not prec:
         L += ["Không tìm thấy văn bản, tài liệu liên quan trong cơ sở tri thức.", ""]
 
-    L += ["## V. Điểm cần lưu ý", ""]
-    notes = [f"{r['hoi']}: {r['nhan_dinh']}" for r in yes if r["muc_do_kq"] == "cao"]
+    L += ["## VI. Điểm cần lưu ý", ""]
+    notes = list(jd.get("luu_y") or [])
+    if not jd.get("van_de"):
+        notes += [f"{r['hoi']}: {r['nhan_dinh']}" for r in yes if r["muc_do_kq"] == "cao"]
     notes += [f"Căn cứ **{r['so_hieu']}** ({r['het_hieu_luc'].get('ten', '')}) đã hết hiệu lực – đề nghị thay bằng "
               f"{r['het_hieu_luc'].get('thay_the_boi', '')}." for r in refs if r.get("het_hieu_luc")]
     notes += [f"Văn bản viện dẫn **{r['so_hieu']}** chưa có trong kho văn bản chuẩn – đề nghị bổ sung để đối chiếu."
@@ -385,14 +487,50 @@ def build_report(doc: D.Doc, st: dict, author: str) -> str:
     notes += [f"Văn bản viện dẫn **{r['so_hieu']}** có trạng thái “{r['trang_thai']}” – kiểm tra căn cứ áp dụng."
               for r in refs if r["co_trong_kho"] and not r.get("het_hieu_luc")
               and r["trang_thai"] not in (None, "", "con_hieu_luc")]
-    L += [f"- {n}" for n in notes] or ["- Không có điểm cần lưu ý đặc biệt theo các tiêu chí đã áp dụng."]
+    L += [f"- {n}" for n in notes] or ["- Không có điểm cần lưu ý đặc biệt."]
 
-    props = [(r["hoi"], r["de_xuat"]) for r in yes if r.get("de_xuat")]
-    L += ["", "## VI. Đề xuất (ý kiến tham khảo)", ""]
-    L += [f"- {d} *(liên quan: {h[:80]})*" for h, d in props] or ["- Chưa có đề xuất."]
+    # ---- Phụ lục A: kết quả rà soát theo bộ tiêu chí (bảng kiểm tra – để cán bộ đối chiếu)
+    L += ["", "## Phụ lục A. Kết quả rà soát theo bộ tiêu chí", ""]
+    if yes:
+        L += ["| TT | Nhóm | Tiêu chí | Mức độ | Nhận định |", "|---|---|---|---|---|"]
+        L += [f"| {i} | {_esc(r['nhom'])} | {_esc(r['hoi'])} | {MUC_DO.get(r['muc_do_kq'], '')} | {_esc(r['nhan_dinh'])} |"
+              for i, r in enumerate(yes, 1)]
+        L += [""]
+        for i, r in enumerate(yes, 1):
+            L += [f"**{i}. {r['hoi']}** — mức độ: {MUC_DO.get(r['muc_do_kq'], '')}", "", r["nhan_dinh"], ""]
+            if r.get("can_cu"):
+                L += [f"*Căn cứ đối chiếu:* {r['can_cu']}", ""]
+            for q in r["trich_dan"]:
+                L.append(f"> “{q.strip()}”")
+            if r["vi_tri"]:
+                L.append(f"\n*Vị trí trong văn bản:* {'; '.join(r['vi_tri'])}")
+            if r.get("kb"):
+                L.append("*Liên quan cơ sở tri thức:* " + "; ".join(
+                    f"{k.get('so_hieu') or k.get('title')} ({k.get('breadcrumb')})" for k in r["kb"]))
+            if r.get("de_xuat"):
+                L.append(f"*Đề xuất theo tiêu chí (tham khảo):* {r['de_xuat']}")
+            L.append("")
+    else:
+        L += ["Không xác định được vấn đề liên quan theo bộ tiêu chí đã áp dụng.", ""]
     no = [r for r in res if not r["de_cap"]]
     if no:
-        L += ["", "## Phụ lục. Tiêu chí văn bản không đề cập", ""] + [f"- {r['nhom']}: {r['hoi']}" for r in no]
+        L += ["**Tiêu chí văn bản không đề cập:**", ""] + [f"- {r['nhom']}: {r['hoi']}" for r in no] + [""]
+
+    # ---- Phụ lục B: nguồn đã dùng cho nhận định (nguyên văn để cán bộ kiểm tra)
+    if law or prec:
+        L += ["## Phụ lục B. Điều, khoản và tiền lệ đã dùng", ""]
+        for x in law:
+            L += [f"**[{x['label']}] {x['ref']}**", "", "> " + x["text"].replace("\n", "\n> "), ""]
+        for i, p in enumerate(prec, 1):
+            L += [f"**[T{i}]** {ref_md(p)}", ""]
+            for it in p.get("items") or []:
+                lab = "Quan điểm" if it.get("loai") == "quan_diem" else "Kiến nghị"
+                q = f" — nguyên văn: “{it['trich']}”" if it.get("kiem_chung") and it.get("trich") else ""
+                L.append(f"- {lab}: {it['y']}{q}")
+            if p.get("kieu") == "doan" and p.get("doan"):
+                L.append(f"> {p['doan']}")
+            L.append("")
     L += ["", "---", f"*Báo cáo do trợ lý AI nội bộ hỗ trợ lập theo yêu cầu của {author}; là tài liệu tham khảo, "
-                    "không thay thế ý kiến chuyên môn. Các nhận định cần được cán bộ chuyên môn thẩm định trước khi sử dụng.*"]
+                    "không thay thế ý kiến chuyên môn. Tiền lệ là quan điểm đơn vị đã nêu, không phải căn cứ pháp lý. "
+                    "Các nhận định cần được cán bộ chuyên môn thẩm định trước khi sử dụng.*"]
     return "\n".join(L)

@@ -17,9 +17,9 @@ Xử lý:
   3. Độ mật: chữ "M" đứng riêng một dòng trong khối Nơi nhận → Mật (phân hệ nạp tự nâng độ mật, chỉ người có quyền
      mới xem được). Văn bản vượt cấp độ hệ thống được phép xử lý (SYSTEM_MAX_CLEARANCE) bị từ chối, ghi trong báo cáo.
   4. BẢN NHÁP: trong cùng thư mục, các tệp có nội dung gần trùng (MinHash ≥ --nguong-nhap) là các phiên bản của một
-     văn bản → giữ một BẢN CHÍNH (có số hiệu và ngày ban hành, tên tệp không có "nháp/dự thảo/v2…", sửa sau cùng);
-     các bản còn lại được nạp nhưng gắn ban_nhap = true (không dùng làm tiền lệ). Tệp đứng riêng có tên kiểu bản nháp
-     và không có số hiệu cũng được gắn bản nháp.
+     văn bản → giữ một BẢN CHÍNH (có số hiệu → sửa sau cùng → tên tệp không có "nháp/v2…" → dài hơn); các bản còn
+     lại được nạp nhưng gắn ban_nhap = true (không dùng làm tiền lệ). Tệp ĐỨNG RIÊNG luôn được dùng làm tiền lệ, kể cả
+     khi là tệp dự thảo chưa có số công văn (kho của đơn vị thường chỉ lưu bản dự thảo của văn bản đã gửi).
   5. Báo cáo CSV (mở bằng Excel) liệt kê từng tệp: trạng thái, thông tin trích được, bản nháp, lý do – để cán bộ rà
      một lần thay vì duyệt từng văn bản. --duyet: duyệt Luồng A cả lô bằng tài khoản hệ thống (ghi vết kiểm toán).
 
@@ -102,13 +102,12 @@ def group_drafts(items: list[dict], threshold: float = 0.8) -> None:
             clusters.setdefault(find(i), []).append(it)
         for cl in clusters.values():
             if len(cl) == 1:
-                it = cl[0]
-                if is_draft_name(it["ten_tep"]) and not it.get("so_hieu"):
-                    it.update(ban_nhap=True, ly_do_nhap="Tên tệp kiểu bản nháp, văn bản chưa có số hiệu")
+                # Kho của đơn vị thường chỉ lưu tệp dự thảo (chưa có số công văn) của văn bản đã gửi: tệp đứng riêng
+                # LUÔN là bản dùng làm tiền lệ, kể cả tên có "dự thảo", không có số hiệu
                 continue
-            # bản chính: có số hiệu + ngày → tên không phải bản nháp → sửa sau cùng → dài hơn
-            main = max(cl, key=lambda x: (bool(x.get("so_hieu")) and bool(x.get("ngay_ban_hanh")),
-                                          not is_draft_name(x["ten_tep"]), x.get("ngay_sua_tep") or "", x.get("size", 0)))
+            # bản chính trong nhóm phiên bản: có số hiệu → sửa sau cùng → tên không kiểu nháp → dài hơn
+            main = max(cl, key=lambda x: (bool(x.get("so_hieu")), x.get("ngay_sua_tep") or "",
+                                          not is_draft_name(x["ten_tep"]), x.get("size", 0)))
             for it in cl:
                 if it is not main:
                     sim = it["mh"].jaccard(main["mh"])
