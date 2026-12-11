@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <PageHeader :title="t?.title || 'Tác vụ'" :icon="kind.icon" :desc="t ? `${kind.label} · tạo ${fmtDate(t.created_at)}` : ''">
+    <PageHeader back="/tac-vu" :title="t?.title || 'Tác vụ'" :icon="kind.icon" :desc="t ? `${kind.label} · tạo ${fmtDate(t.created_at)}` : ''">
       <template v-if="t">
         <span :class="['tstatus', 'lg', st.cls]">{{ st.label }}</span>
         <button v-if="['cho', 'dang_chay', 'cho_xac_nhan'].includes(t.status)" class="btn ghost sm" @click="cancel"><Icon name="stop" :size="14" /> Hủy</button>
@@ -24,6 +24,8 @@
             <div v-if="t.status === 'cho' && t.queue_pos" class="muted small">Chờ {{ t.queue_pos }} tác vụ trước</div></div>
         </div>
         <p v-if="t.note" class="note"><Icon :name="t.status === 'cho_xac_nhan' ? 'pause' : 'info'" :size="14" /> {{ t.note }}</p>
+        <p v-if="t.input?.tu_tom_tat" class="muted small"><Icon name="file" :size="13" /> Phân tích tiếp từ
+          <router-link :to="'/tac-vu/' + t.input.tu_tom_tat">bản tóm tắt</router-link> (dùng lại văn bản và ghi chép từng phần).</p>
         <StepTimeline :steps="t.plan" />
         <p v-if="t.status === 'loi'" class="err small">{{ t.error }}</p>
         <div v-for="w in t.warnings" :key="w" class="warnbox"><Icon name="alert" :size="14" /> {{ w }}</div>
@@ -62,6 +64,7 @@
         </div>
 
         <template v-else>
+          <AnalyzeOffer :task="t" @created="(x) => router.push('/tac-vu/' + x.id)" />
           <div class="tabs">
             <button v-for="x in tabs" :key="x.id" :class="{ on: tab === x.id }" @click="tab = x.id">{{ x.label }}
               <span v-if="x.n" class="seg-n">{{ x.n }}</span></button>
@@ -185,6 +188,7 @@ import { api } from '../api'
 import { STATUS, fmtDate, render } from '../md'
 import { TASK_KIND, TASK_STATUS, elapsed, refreshActive, useTask } from '../tasks'
 import { confirmBox, toast } from '../ui'
+import AnalyzeOffer from '../components/AnalyzeOffer.vue'
 import GopYConfirm from '../components/GopYConfirm.vue'
 import Icon from '../components/Icon.vue'
 import PageHeader from '../components/PageHeader.vue'

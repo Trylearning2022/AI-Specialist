@@ -66,7 +66,7 @@ async function addFiles(list) {
   }
 }
 
-const placeholder = computed(() => chat.files.length ? 'Nêu yêu cầu với văn bản đính kèm – ví dụ: “Phân tích các vấn đề liên quan đến công tác chứng thực số” (để trống: phân tích/tổng hợp mặc định)' : ({
+const placeholder = computed(() => chat.files.length ? 'Nêu yêu cầu với văn bản đính kèm – ví dụ: “Tóm tắt, nêu kỹ nhiệm vụ giao cho ngành” (để trống: tóm tắt; nhiều tệp: tổng hợp)' : ({
   chinh_xac: 'Hỏi về điều, khoản cụ thể – ví dụ: “Điều 5 Quyết định 15/QĐ-ĐVA quy định gì?”',
   ho_tro: 'Mô tả sự cố: thiết bị, biểu hiện – ví dụ: “USB Token cắm vào không nhận, đèn không sáng”',
   tim_tai_lieu: 'Nhập chủ đề cần tìm tài liệu…',
@@ -98,7 +98,7 @@ function grow() {
 function submit() {
   if (!canSend.value || chat.busy) return
   const att = ready.value.map((f) => ({ id: f.id, filename: f.filename }))
-  const t = chat.draft.trim() || (att.length > 1 ? 'Tổng hợp báo cáo chung từ các báo cáo đính kèm' : 'Phân tích văn bản đính kèm')
+  const t = chat.draft.trim() || (att.length > 1 ? 'Tổng hợp báo cáo chung từ các tài liệu đính kèm' : 'Tóm tắt văn bản đính kèm')
   emit('send', t, att)
   chat.draft = ''
   chat.files = []

@@ -5,9 +5,9 @@ import { api } from './api'
 
 export const TASK_KIND = {
   tom_tat: { label: 'Tóm tắt văn bản', icon: 'file', path: '/tac-vu/moi/tom_tat' },
-  phan_tich: { label: 'Phân tích văn bản', icon: 'scan', path: '/tac-vu/moi/phan_tich' },
+  phan_tich: { label: 'Phân tích văn bản', icon: 'scan', path: '/tac-vu/moi/tom_tat', an: true },  // 1.6.0: tạo từ bản tóm tắt
   soan_thao: { label: 'Soạn văn bản tham mưu', icon: 'pen', path: '/tac-vu/moi/soan_thao' },
-  gop_y: { label: 'Soạn văn bản tham mưu', icon: 'pen', path: '/tac-vu/moi/soan_thao?mau=soan-cong-van-gop-y&che_do=gop_y' },  // tác vụ 1.4.0
+  gop_y: { label: 'Soạn văn bản tham mưu', icon: 'pen', path: '/tac-vu/moi/soan_thao?mau=soan-cong-van-gop-y&che_do=gop_y', an: true },  // tác vụ 1.4.0
   tong_hop: { label: 'Tổng hợp báo cáo', icon: 'merge', path: '/tac-vu/moi/tong_hop' },
 }
 export const TASK_STATUS = {

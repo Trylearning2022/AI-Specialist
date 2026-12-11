@@ -113,7 +113,7 @@ def test_support_integrated_steps_extracted_from_docs_and_ticket():
     assert [x["id"] for x in plan] == ["hieu", "tim", "chon", "soan", "kiem"]
     fin = ev[-1][1]
     assert fin["route"] == "ho_tro" and "trees" not in fin
-    assert fin["support"]["co_the_tao_phieu"] and fin["sources"]
+    assert fin["support"]["hoi_ket_qua"] and fin["sources"]
     assert any("máy in" in (x["title"] or "").lower() for x in fin["sources"])
     assert all(x["status"] in ("xong", "bo_qua") for x in fin["trace"]["steps"])
     # phiếu yêu cầu hỗ trợ (tạo từ trò chuyện) → xử lý → đề xuất bổ sung tri thức
@@ -139,6 +139,19 @@ def test_clarify_vague_support_question_then_answer():
     r3 = c.post("/api/chat/chat", headers=H("canbo"), json={"message": "USB Token bị lỗi", "stream": False}).json()
     assert r3["clarify"]["reason"] == "thieu_trieu_chung"
     assert any("PIN" in o["label"] for o in r3["clarify"]["options"])
+
+
+def test_support_mode_clarifies_and_asks_again_when_no_doc():
+    """1.6.0 – tiện ích Hỗ trợ kỹ thuật (chế độ ho_tro): vẫn hỏi lại câu mơ hồ; không có tài liệu → hỏi lại có lựa chọn
+    (không còn đề nghị tạo phiếu)."""
+    r = c.post("/api/chat/chat", headers=H("canbo"), json={"message": "bị lỗi rồi", "mode": "ho_tro", "stream": False}).json()
+    assert r["route"] == "lam_ro" and r["clarify"]["options"]
+    r2 = c.post("/api/chat/chat", headers=H("canbo"), json={
+        "message": "Máy quét tài liệu tầng 5 báo lỗi kẹt giấy liên tục dù đã vệ sinh con lăn xyzq", "mode": "ho_tro",
+        "stream": False}).json()
+    assert r2["route"] in ("ho_tro", "lam_ro") and "phiếu" not in r2["answer"]
+    if "Chưa tìm thấy" in r2["answer"]:
+        assert r2["clarify"]["reason"] == "khong_tim_thay" and r2["clarify"]["options"]
 
 
 def test_guard_blocks_secrets_and_bypass_and_does_not_store():

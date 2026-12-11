@@ -77,6 +77,28 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
             rows.append({"chi_tieu": f"Số {m.group(2)}", "gia_tri": m.group(1), "don_vi_tinh": m.group(2), "doi_tuong": ""})
         rows.append({"chi_tieu": "Số bịa", "gia_tri": "123456", "don_vi_tinh": "", "doi_tuong": ""})
         return {"y_chinh": lines[1:3], "so_lieu": rows}
+    # ---- 1.6.0: tổng hợp theo mẫu của người dùng
+    if task == "tong-hop-chat-loc":
+        sysm = msgs[0]["content"]
+        codes = [m.group(1) for m in re.finditer(r"^(M\d+) – (?!.*\[mục lớn)", sysm.split("CÁC MỤC CỦA MẪU BÁO CÁO:")[-1], re.M)]
+        text = user.split(":\n", 1)[-1]
+        lines = [ln.strip("-# ").strip() for ln in text.splitlines() if len(ln.strip()) > 15 and not ln.startswith("|")]
+        rows = [{"chi_tieu": f"Số {m.group(2)}", "gia_tri": m.group(1), "don_vi_tinh": m.group(2), "doi_tuong": ""}
+                for m in re.finditer(r"(\d+)\s+(sự cố|máy|thiết bị|lượt)", text)]
+        rows.append({"chi_tieu": "Số bịa", "gia_tri": "123456", "don_vi_tinh": "", "doi_tuong": ""})
+        muc = []
+        if codes and lines:
+            muc.append({"ma": codes[min(1, len(codes) - 1)], "y": lines[:2]})
+            muc.append({"ma": codes[0], "y": ["Ý có số bịa 98765 không có trong tài liệu"]})
+            muc.append({"ma": "M99", "y": ["Mã mục không tồn tại"]})
+        return {"muc": muc, "so_lieu": rows}
+    if task == "tong-hop-viet-muc":
+        ys = re.findall(r"^- \[(S\d+)\] (.+)$", user, re.M)
+        return "\n".join(f"- {y} [{lb}]" for lb, y in ys[:4]) or "Không có nội dung."
+    if task == "tong-hop-bo-cuc":
+        return {"muc": [{"tieu_de": "1. Tình hình chung", "huong_dan": "Bối cảnh"},
+                        {"tieu_de": "2. Kết quả xử lý sự cố, cấp phát thiết bị", "huong_dan": "Kết quả, số liệu"},
+                        {"tieu_de": "3. Kiến nghị", "huong_dan": ""}]}
     if task == "tong-hop-reduce":
         tbl = re.search(r"BẢNG SỐ LIỆU:\n(.*)", user, re.S).group(1)
         tong = re.findall(r"\| [^|]+ \| [^|]* \| ([\d.,]+) \|", tbl)

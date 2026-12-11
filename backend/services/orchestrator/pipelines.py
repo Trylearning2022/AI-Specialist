@@ -141,12 +141,13 @@ async def route(question: str, mode: str, attachments: int = 0) -> str:
     if mode and mode != "tu_dong":
         return mode
     q = question.strip()
-    if attachments:  # có tệp đính kèm: tham gia ý kiến, tổng hợp (nhiều tệp + "tổng hợp") hoặc phân tích
+    if attachments:  # có tệp đính kèm: tham gia ý kiến, tổng hợp (nhiều tệp + "tổng hợp") hoặc tóm tắt
         if _RE_GOPY.search(q):
             return "gop_y"
         if attachments > 1 and _RE_SUM.search(q):
             return "tong_hop"
-        return "tom_tat" if is_summary_request(q) else "phan_tich"
+        # 1.6.0: phân tích lồng vào tóm tắt – luôn tóm tắt trước; yêu cầu phân tích, đánh giá → phân tích tiếp tự động
+        return "tom_tat"
     if _RE_GREET.match(q) and len(q.split()) <= 8:
         return "chao_hoi"
     if _RE_GOPY.search(q) and re.search(r"\bdự thảo\b", q, re.I):
@@ -154,7 +155,7 @@ async def route(question: str, mode: str, attachments: int = 0) -> str:
     if _RE_DRAFT.search(q):
         return "soan_thao"
     if len(q) >= 1500 and _RE_ANALYZE.search(q[:300]):  # dán nguyên văn bản dài kèm yêu cầu phân tích / tóm tắt
-        return "tom_tat" if is_summary_request(q[:300]) else "phan_tich"
+        return "tom_tat"
     if _RE_EXACT.search(q):
         return "chinh_xac"
     if _RE_SUPPORT.search(q):
@@ -453,21 +454,34 @@ async def interpret(verbatim: str, blocks: list[dict], question: str) -> str:
 # ---------------- Hỗ trợ kỹ thuật (gộp vào hỏi đáp chung) ----------------
 # Từ 1.3.0 không dùng cây xử lý soạn tay theo từng lĩnh vực: các bước xử lý được TRÍCH TỰ ĐỘNG từ tài liệu
 # hướng dẫn, sự cố đã nạp (loại su_co, huong_dan, tai_lieu_ky_thuat); câu hỏi chưa rõ thiết bị/triệu chứng được
-# hỏi lại trước (clarify.py). Không có tài liệu phù hợp → đề nghị tạo phiếu yêu cầu hỗ trợ ngay trong trò chuyện.
+# hỏi lại trước (clarify.py). 1.6.0: bỏ phiếu hỗ trợ – không có tài liệu phù hợp thì HỎI LẠI để làm rõ (thiết bị,
+# biểu hiện, thông báo lỗi, thao tác đã thử) rồi tìm tiếp; sau mỗi hướng dẫn, giao diện hỏi "đã khắc phục chưa".
 TECH_TYPES = ["su_co", "huong_dan", "tai_lieu_ky_thuat"]
 NO_FIX = ("Chưa tìm thấy hướng dẫn xử lý phù hợp trong tài liệu kỹ thuật của đơn vị.\n\n"
-          "Đề nghị đồng chí **tạo phiếu yêu cầu hỗ trợ** (nút bên dưới) và mô tả: thiết bị/phần mềm, thông báo lỗi "
-          "(nếu có), các thao tác đã thử. Không gửi kèm mã PIN, mật khẩu hoặc tệp khóa bí mật.")
+          "Để tìm tiếp, đề nghị đồng chí cho biết thêm:\n"
+          "1. Thiết bị, phần mềm cụ thể (tên, phiên bản nếu biết).\n"
+          "2. Thông báo lỗi hiển thị trên màn hình (chép nguyên văn).\n"
+          "3. Sự cố xảy ra từ khi nào, sau thao tác gì; các bước đã thử.\n\n"
+          "Nếu cần xử lý gấp, liên hệ bộ phận kỹ thuật của đơn vị. Không gửi mã PIN, mật khẩu hoặc tệp khóa bí mật.")
+
+
+def no_fix_clarify(question: str, obj: dict | None) -> dict:
+    """Không tìm thấy hướng dẫn: hỏi lại một lần theo thiết bị (chưa rõ thiết bị) hoặc biểu hiện điển hình."""
+    if obj:
+        q, opts = f"{obj['label']}: biểu hiện nào gần đúng nhất với sự cố?", [{"label": s, "value": s} for s in obj["symptoms"]]
+    else:
+        q, opts = "Sự cố xảy ra với thiết bị, hệ thống nào?", [{"label": o["label"], "value": o["label"]} for o in clarify.OBJECTS]
+    return {"reason": "khong_tim_thay", "question": q, "options": opts, "original": question}
 
 
 async def ho_tro(user: UserCtx, question: str, history: list[dict], summary: str, filters: dict,
-                 **_) -> AsyncIterator[dict]:
+                 clarified: bool = False, **_) -> AsyncIterator[dict]:
     steps = Steps(PLAN_SUPPORT)
     yield steps.plan()
     yield ev("status", text="Đang tìm hướng dẫn xử lý trong tài liệu kỹ thuật…")
     yield steps.start("hieu")
     obj = clarify.detect_object(question)
-    meta = {"support": {"doi_tuong": obj["label"] if obj else "", "co_the_tao_phieu": True}}
+    meta = {"support": {"doi_tuong": obj["label"] if obj else "", "hoi_ket_qua": True}}
     final = None
     for flt in ({**filters, "loai": TECH_TYPES}, filters):  # ưu tiên tài liệu kỹ thuật, không có → toàn bộ tài liệu
         final = None
@@ -482,6 +496,9 @@ async def ho_tro(user: UserCtx, question: str, history: list[dict], summary: str
     final = final or {"answer": REFUSAL, "sources": [], "verify": {"ok": True}, "warnings": [], **meta}
     if is_refusal(final.get("answer", "")):
         final = {**final, "answer": NO_FIX, "verify": {"ok": True, "warnings": []}, "warnings": [], **meta}
+        if not clarified and not history:  # lượt đầu: hỏi lại có lựa chọn (mỗi chuỗi câu hỏi chỉ hỏi lại 01 lần)
+            c = no_fix_clarify(question, obj)
+            final.update(answer=NO_FIX + f"\n\n**{c['question']}**", clarify=c)
     yield ev("final", **final)
 
 
@@ -517,6 +534,15 @@ async def chao_hoi(user: UserCtx, question: str, history, summary, filters, **_)
 async def _create_task(user: UserCtx, kind: str, inp: dict, conversation_id: str, title: str = "") -> dict:
     return await agent_svc.call("POST", "/tasks", user, json={"kind": kind, "input": inp, "title": title,
                                                               "conversation_id": conversation_id or ""})
+
+
+_FILLER = re.compile(r"\b(hãy|xin|giúp|giùm|hộ|cho|tôi|mình|và|với|rồi|sau đó|tóm tắt|tóm lược|phân tích|đánh giá|rà soát|"
+                     r"nhận xét|văn bản|tài liệu|tệp|nội dung|này|đính kèm|chi tiết|kỹ|chuyên sâu)\b", re.I)
+
+
+def _generic_request(q: str) -> bool:
+    """Câu lệnh chung ("Tóm tắt và phân tích văn bản này") – không mang câu hỏi riêng cho bản phân tích."""
+    return len(re.findall(r"\w+", _FILLER.sub(" ", q))) < 3
 
 
 def _task_answer(t: dict, intro: str) -> dict:
@@ -564,11 +590,19 @@ async def tom_tat(user: UserCtx, question: str, history, summary, filters, attac
     plain = re.fullmatch(r"(hãy\s+|xin\s+)?(tóm tắt|tóm lược|tóm gọn|nêu nội dung chính|nêu ý chính)"
                          r"(\s+(giúp|giùm|hộ|cho|tôi|mình|văn bản|tài liệu|tệp|này|nội dung|đính kèm|của|chính))*\s*[.!]?", q, re.I)
     yeu_cau = "" if plain else q[:500]
+    # 1.6.0: yêu cầu có phân tích, đánh giá ("tóm tắt và đánh giá tác động…") → tóm tắt xong tự tạo tác vụ phân tích;
+    # yêu cầu đó là câu hỏi riêng của bản phân tích, không phải trọng tâm tóm tắt
+    head = q[:300] if len(q) >= 1500 else q
+    sau = {"yeu_cau": "" if len(q) >= 1500 or _generic_request(q) else q[:500]} if _RE_ASSESS.search(head) else None
+    if sau is not None:
+        yeu_cau = ""
     try:
         if attachments:
-            t = await _create_task(user, "tom_tat", {"upload_id": attachments[0], "yeu_cau": yeu_cau}, conversation_id)
+            t = await _create_task(user, "tom_tat", {"upload_id": attachments[0], "yeu_cau": yeu_cau,
+                                                     **({"phan_tich_sau": sau} if sau is not None else {})}, conversation_id)
         elif len(q) >= 1500:
-            t = await _create_task(user, "tom_tat", {"text": q, "yeu_cau": ""}, conversation_id)
+            t = await _create_task(user, "tom_tat", {"text": q, "yeu_cau": "",
+                                                     **({"phan_tich_sau": sau} if sau is not None else {})}, conversation_id)
         else:
             yield steps.skip("tao", "Chưa có văn bản")
             yield ev("final", answer="Để tóm tắt văn bản, đồng chí **đính kèm tệp** (nút kẹp giấy ở ô nhập) rồi gửi "
@@ -581,10 +615,13 @@ async def tom_tat(user: UserCtx, question: str, history, summary, filters, attac
         return
     yield steps.done("tao")
     extra = f" Trọng tâm đồng chí yêu cầu được trình bày kỹ hơn: “{yeu_cau[:200]}”." if yeu_cau else ""
+    tiep = (" Đồng chí có yêu cầu phân tích, đánh giá nên **tóm tắt xong hệ thống tự phân tích chuyên sâu** (bộ tiêu chí "
+            "ngành, điều luật, tiền lệ của đơn vị) – kết quả là một tác vụ tiếp theo." if sau is not None else
+            " Tóm tắt xong, hệ thống hỏi đồng chí có cần **phân tích chuyên sâu** (bộ tiêu chí ngành, điều luật, tiền lệ "
+            "của đơn vị) hay không.")
     yield ev("final", **_task_answer(t, "Đã tiếp nhận văn bản và tạo tác vụ **tóm tắt** (chạy nền, theo dõi tiến trình "
                                         "bên dưới). Kết quả gồm: tóm tắt chuyên sâu theo bố cục của loại văn bản, nhiệm vụ – "
-                                        "thời hạn (nếu có) và một đoạn ngắn về nội dung liên quan đến ngành. Cần đánh giá theo "
-                                        "bộ tiêu chí ngành thì dùng **Phân tích văn bản**." + extra))
+                                        "thời hạn (nếu có) và một đoạn ngắn về nội dung liên quan đến ngành." + extra + tiep))
 
 
 async def soan_thao(user: UserCtx, question: str, history, summary, filters, attachments: list | None = None,
@@ -617,18 +654,19 @@ async def tong_hop(user: UserCtx, question: str, history, summary, filters, atta
     yield steps.start("tim")
     if attachments:
         try:
-            cat = await agent_svc.call("GET", "/catalog", user)
-            skill = next((r["name"] for r in cat["reports"] if r["name"] == "tong-hop-bao-cao-chung"),
-                         cat["reports"][0]["name"] if cat["reports"] else "")
-            t = await _create_task(user, "tong_hop", {"skill": skill, "upload_ids": attachments, "params": {}},
+            # 1.6.0: không gắn mẫu cố định – tệp đính kèm tên "mẫu…" là mẫu báo cáo; không có thì hệ thống đề xuất bố cục
+            t = await _create_task(user, "tong_hop", {"upload_ids": attachments, "params": {}, "tu_nhan_mau": True,
+                                                      "yeu_cau": question[:1000]},
                                    conversation_id, title=question[:200] if len(question) > 10 else "")
-        except (ServiceError, IndexError, KeyError) as e:
-            yield steps.done("tim", str(e), status="loi")
-            yield ev("final", answer=f"Không tạo được tác vụ tổng hợp: {e}", verify={"ok": False}, warnings=[str(e)])
+        except ServiceError as e:
+            yield steps.done("tim", e.detail, status="loi")
+            yield ev("final", answer=f"Không tạo được tác vụ tổng hợp: {e.detail}", verify={"ok": False}, warnings=[e.detail])
             return
-        yield steps.done("tim", f"{len(attachments)} báo cáo")
-        yield ev("final", **_task_answer(t, f"Đã tạo tác vụ **tổng hợp báo cáo chung** từ {len(attachments)} báo cáo "
-                                            "đính kèm. Số liệu tổng hợp do chương trình tính; mỗi ý ghi nguồn [S#]."))
+        yield steps.done("tim", f"{len(attachments)} tệp")
+        yield ev("final", **_task_answer(t, f"Đã tạo tác vụ **tổng hợp báo cáo** từ {len(attachments)} tệp đính kèm. Tệp có tên "
+                                            "“mẫu…” được dùng làm mẫu báo cáo; không có mẫu thì hệ thống đề xuất bố cục. "
+                                            "Nội dung từng tài liệu được chắt lọc vào đúng mục, viết theo văn phong của đơn vị; "
+                                            "số liệu do chương trình tính, mỗi ý ghi nguồn [S#]."))
         return
     r = await search_svc.call("POST", "/documents", user, json={"query": question, "filters": filters})
     yield steps.done("tim", f"{len(r['results'])} tài liệu có thể đưa vào báo cáo")

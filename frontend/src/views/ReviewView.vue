@@ -1,7 +1,7 @@
 <template>
   <div v-if="job" class="page">
-    <PageHeader :title="'Kiểm duyệt: ' + job.filename" icon="shield" desc="Kiểm tra nội dung, thông tin mô tả; chọn luồng tri thức và duyệt.">
-      <router-link to="/nap-du-lieu" class="btn ghost sm"><Icon name="left" :size="14" /> Danh sách tác vụ</router-link>
+    <PageHeader back="/du-lieu?tab=xu-ly" :title="'Kiểm duyệt: ' + job.filename" icon="shield" desc="Kiểm tra nội dung, thông tin mô tả; chọn luồng tri thức và duyệt.">
+      <router-link to="/du-lieu?tab=xu-ly" class="btn ghost sm"><Icon name="left" :size="14" /> Tiến trình nạp</router-link>
     </PageHeader>
     <div class="card">
       <div class="row">
@@ -20,6 +20,7 @@
         – tài liệu dài trên máy chủ CPU có thể mất vài phút. Có thể rời trang, tiến trình vẫn chạy nền.</p>
       <p v-if="job.error && job.status !== 'loi'" class="err">{{ job.error }}</p>
     </div>
+    <p v-if="job.meta?.de_xuat_luong === 'B'" class="note"><Icon name="scale" :size="14" /> Người nạp đề xuất đưa vào <b>kho văn bản chuẩn (Luồng B)</b> – duyệt hai cấp.</p>
     <div class="card">
       <h3>Thông tin mô tả</h3>
       <div class="form-grid">

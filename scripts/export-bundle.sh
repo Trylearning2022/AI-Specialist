@@ -3,6 +3,7 @@
 # CHẠY TRÊN MÁY TẢI (vùng Internet): đóng gói toàn bộ phần mềm để chuyển vào mạng nội bộ.
 #   scripts/export-bundle.sh ./bundle [chung-thu.crt khoa.key]
 #   UBUNTU_CODENAME=noble scripts/export-bundle.sh ./bundle    # kèm bộ cài Docker .deb cho máy chủ Ubuntu 24.04 không Internet
+#   TAI_ANH=0 scripts/export-bundle.sh ./bundle                # dùng ảnh mã nguồn mở đã có trên máy, không tải lại
 # Kết quả: bundle/images/*.tar (ảnh container), bundle/images.lock (digest), bundle/wheels (gói Python),
 #          bundle/source (mã nguồn hệ thống), manifest.yaml, SHA256SUMS, manifest.yaml.p7s (nếu có khóa ký).
 # Mô hình được chuẩn bị riêng bằng scripts/download-models.sh.
@@ -12,6 +13,9 @@ cd "$(dirname "$0")/.."
 OUT=$(realpath -m "${1:-./bundle}"); CERT=${2:-}; KEY=${3:-}
 mkdir -p "$OUT/images" "$OUT/scan" "$OUT/sbom"
 [ -f .env ] || cp .env.example .env
+# INSTALL_LIBREOFFICE chỉ lấy từ dòng lệnh (mặc định 1): .env của máy tải (sao từ .env.example, giá trị 0) không được
+# ghi đè – trước bản 1.5.0, load_env nạp INSTALL_LIBREOFFICE=0 nên ảnh đóng gói không có LibreOffice, không nạp được .doc
+LO_CLI=${INSTALL_LIBREOFFICE:-1}
 . scripts/lib-env.sh; load_env .env
 # Thẻ ảnh luôn lấy theo .env.example của bản đang đóng gói: .env trên máy tải có thể còn từ lần đóng gói trước
 # (thẻ phiên bản cũ) – khi đó ảnh mới bị gắn thẻ cũ, máy chủ sau nâng cấp không tìm thấy ảnh bản mới.
@@ -21,15 +25,31 @@ echo "== Phiên bản đóng gói: ${IMG_APP##*:}"
 
 echo "== Xây dựng ảnh của hệ thống"
 # LibreOffice trong ảnh để nạp tệp .doc/.xls cũ (kho văn bản đã ban hành); đặt INSTALL_LIBREOFFICE=0 để bỏ (ảnh nhẹ hơn ~400 MB)
-export INSTALL_LIBREOFFICE=${INSTALL_LIBREOFFICE:-1}
+export INSTALL_LIBREOFFICE=$LO_CLI
+echo "   LibreOffice trong ảnh backend: $([ "$INSTALL_LIBREOFFICE" = 1 ] && echo có || echo không)"
 docker compose build gateway portal
+docker image inspect "$IMG_APP" >/dev/null 2>&1 || { echo "LỖI: chưa xây dựng được ảnh $IMG_APP" >&2; exit 1; }
+if [ "$INSTALL_LIBREOFFICE" = 1 ] && ! docker run --rm --entrypoint sh "$IMG_APP" -c 'command -v soffice || command -v libreoffice' >/dev/null; then
+  echo "LỖI: ảnh $IMG_APP không có LibreOffice (cần để nạp tệp .doc)" >&2; exit 1
+fi
 
 echo "== Tải ảnh thành phần mã nguồn mở và ghim digest"
 IMAGES="$IMG_POSTGRES $IMG_REDIS $IMG_QDRANT $IMG_KEYCLOAK $IMG_LLAMACPP $IMG_LITELLM $IMG_DOCLING $IMG_NGINX $IMG_GITEA $IMG_PROMETHEUS"
 [ "${WITH_GPU:-0}" = "1" ] && IMAGES="$IMAGES $IMG_VLLM ghcr.io/ggml-org/llama.cpp:server-cuda"
 : > "$OUT/images.lock"
 for img in $IMAGES; do
-  docker pull "$img"
+  # TAI_ANH=0: dùng ảnh đã có trên máy tải, không tải lại (mạng chậm; giữ đúng phiên bản máy chủ đang chạy với
+  # các thẻ "latest"); chỉ tải ảnh còn thiếu. Mặc định TAI_ANH=1: luôn tải bản mới nhất của thẻ.
+  if [ "${TAI_ANH:-1}" = 0 ] && docker image inspect "$img" >/dev/null 2>&1; then
+    echo "   Dùng ảnh có sẵn: $img"
+  else
+  # mạng chập chờn (đứt giữa chừng: "short read: unexpected EOF") → thử lại tối đa 5 lần, lớp đã tải được giữ lại
+  for i in 1 2 3 4 5; do
+    docker pull "$img" && break
+    [ "$i" = 5 ] && { echo "LỖI: không tải được ảnh $img sau 5 lần thử" >&2; exit 1; }
+    echo "   Tải $img lỗi – thử lại lần $((i + 1)) sau 15 giây…"; sleep 15
+  done
+  fi
   digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$img" 2>/dev/null || echo "$img")
   echo "$img=$digest" >> "$OUT/images.lock"
 done

@@ -17,7 +17,7 @@ COPY backend/requirements.txt ./
 COPY backend/wheels* /tmp/wheels/
 RUN if [ "$PIP_OFFLINE" = "1" ]; then \
       pip install --no-index --find-links /tmp/wheels -r requirements.txt; \
-    else pip install -r requirements.txt; fi && rm -rf /tmp/wheels
+    else pip install --timeout 120 --retries 10 -r requirements.txt; fi && rm -rf /tmp/wheels
 
 COPY backend/aicommon ./aicommon
 COPY backend/services ./services

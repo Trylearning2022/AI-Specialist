@@ -1,7 +1,7 @@
 <template>
-  <div class="page">
-  <PageHeader title="Nạp dữ liệu" icon="upload" desc="Tự động chuyển sang Markdown, làm sạch, trích thông tin mô tả, chấm điểm chất lượng; chỉ sử dụng sau khi kiểm duyệt." />
-  <div class="card">
+  <div :class="{ page: !embedded }">
+  <PageHeader v-if="!embedded" title="Nạp dữ liệu" icon="upload" desc="Tự động chuyển sang Markdown, làm sạch, trích thông tin mô tả, chấm điểm chất lượng; chỉ sử dụng sau khi kiểm duyệt." />
+  <div v-if="!embedded" class="card">
     <div :class="['drop', { over }]" @click="file.click()" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="onDrop">
       <Icon name="upload" :size="28" />
       <p style="margin:.4rem 0 0"><b>Kéo thả tệp vào đây</b> hoặc bấm để chọn</p>
@@ -44,6 +44,8 @@
 </template>
 
 <script setup>
+// embedded: hiển thị trong một thẻ của Kho dữ liệu (1.6.0), không có tiêu đề trang
+defineProps({ embedded: Boolean })
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import { auth, has } from '../auth'

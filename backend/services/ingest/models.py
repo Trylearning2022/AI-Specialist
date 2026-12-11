@@ -55,3 +55,20 @@ class Document(Base):
     minhash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     created_at = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Batch(Base):
+    """Lô nạp cả thư mục từ giao diện (1.6.0): các tệp tải lên mang meta.lo = id. Khi tải xong, tiến trình nền chờ xử lý
+    xong cả lô → đánh dấu bản nháp trong từng thư mục (như tools.import_archive) → duyệt cả lô nếu được yêu cầu."""
+    __tablename__ = "ing_batch"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
+    uploader: Mapped[str] = mapped_column(String(128), index=True)
+    user: Mapped[dict] = mapped_column(JSON, default=dict)            # UserCtx người nạp (duyệt cả lô dưới tên người này)
+    ten: Mapped[str] = mapped_column(String(300), default="")         # tên thư mục đã chọn
+    options: Mapped[dict] = mapped_column(JSON, default=dict)         # {nhom, duyet, nguong_nhap, cap_thu_muc}
+    status: Mapped[str] = mapped_column(String(16), default="dang_tai")  # dang_tai | dang_xu_ly | dang_duyet | xong | loi
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    skipped: Mapped[list] = mapped_column(JSON, default=list)         # [{tep, ly_do}] tệp bỏ qua phía trình duyệt / trùng
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -155,3 +155,12 @@ def approve_job(job_id: str):
 @celery_app.task(name="ingest.approve")
 def approve(job_id: str):
     approve_job(job_id)
+
+
+@celery_app.task(name="ingest.batch")
+def batch_check(lo: str):
+    """Theo dõi lô nạp cả thư mục (1.6.0): chưa xử lý xong → hẹn kiểm tra lại, không giữ tiến trình nền chờ."""
+    _init()
+    from .batch import BATCH_POLL_S, check
+    if not check(lo):
+        batch_check.apply_async((lo,), countdown=BATCH_POLL_S)

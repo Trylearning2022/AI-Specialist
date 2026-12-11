@@ -15,7 +15,8 @@ orchestrator (hoặc `run_stack.py`) để áp dụng. Mỗi lần sửa nên ch
 | `chon-muc.md` | Luồng B khi không có tham chiếu trực tiếp | Chọn ≤ 3 mục phù hợp từ ứng viên tìm kiếm toàn văn | Luồng B trích nhầm điều khoản |
 | `tac-tu.md` | Chế độ "Nhiều bước" | Hướng dẫn tác tử dùng công cụ | Tác tử gọi công cụ thừa, vòng lặp dài |
 | `tom-tat-hoi-thoai.md` | Hội thoại dài | Tóm tắt các lượt cũ vào bộ nhớ phiên | Mất ngữ cảnh ở hội thoại dài |
-| `tong-hop-map.md`, `tong-hop-reduce.md` | Phân hệ Tổng hợp | Trích ý, số liệu từng văn bản; viết báo cáo theo mẫu | Báo cáo tổng hợp thiếu ý, sai thể thức |
+| `tong-hop-map.md`, `tong-hop-reduce.md` | Phân hệ Tổng hợp (summary-svc) | Trích ý, số liệu từng văn bản; viết báo cáo theo mẫu | Báo cáo tổng hợp thiếu ý, sai thể thức |
+| `tong-hop-chat-loc.md`, `tong-hop-viet-muc.md`, `tong-hop-bo-cuc.md` | Tác vụ Tổng hợp báo cáo (1.6.0) | Xếp ý từng tài liệu vào đúng mục của mẫu người dùng; viết từng mục theo văn phong đơn vị; đề xuất bố cục khi chưa có mẫu | Ý xếp sai mục, báo cáo khác giọng văn đơn vị |
 | `tom-tat-phan.md`, `tom-tat-tong.md` | Tác vụ Tóm tắt văn bản (1.5.0) | Đọc kỹ từng phần; viết bản tóm tắt chuyên sâu | Bản tóm tắt sơ sài, bỏ sót ý, lẫn đánh giá |
 | `tom-tat-theo-loai.md` | Tác vụ Tóm tắt văn bản | Bố cục tóm tắt cho từng nhóm loại văn bản (pháp quy, kế hoạch, báo cáo, công văn, tờ trình…) | Muốn đổi bố cục theo thực tế đơn vị; giữ nguyên tên mục `## ...` |
 | `tom-tat-nganh.md` | Tác vụ Tóm tắt văn bản | Đoạn ngắn cuối bản tóm tắt về nội dung liên quan đến ngành | Đoạn ngành dài, lặp tóm tắt hoặc nêu căn cứ ngoài nguồn |

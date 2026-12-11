@@ -89,7 +89,7 @@ const groups = computed(() => {
   return g
 })
 
-function startNew() { newConv(); router.push('/'); emit('close') }
+function startNew() { newConv(); if (chat.mode === 'ho_tro') chat.mode = 'tu_dong'; router.push('/'); emit('close') }
 async function rename(c) {
   const t = await promptBox('Đổi tên cuộc trò chuyện', { value: c.title, multiline: false, ok: 'Lưu' })
   if (t) await renameConv(c.id, t)

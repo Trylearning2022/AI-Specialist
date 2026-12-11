@@ -140,6 +140,7 @@ def env() -> dict:
         "AGENT_YIELD_MAX_S": os.getenv("AGENT_YIELD_MAX_S", "5"),
         # Thẻ tri thức kho văn bản (1.5.0): chế độ giả lập chỉ chạy khi bấm
         "CARD_INTERVAL_MIN": os.getenv("CARD_INTERVAL_MIN", "0"),
+        "INGEST_BATCH_POLL_S": "2",
     })
     if REAL:
         e.update({

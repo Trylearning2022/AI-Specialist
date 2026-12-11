@@ -545,3 +545,41 @@ def test_precedent_name_without_document_number():
     e = {**x, "doc_id": "CV-1", "ten": ten_van_ban(x), "ten_tep": "Du thao CV.docx", "thu_muc": "Cuc CTS/Chu ky so"}
     assert ref_md(e) == ("[Công văn V/v tham gia ý kiến dự thảo Thông tư chữ ký số gửi Cục Chứng thực số](/tai-lieu?xem=CV-1)"
                          " – tệp “Du thao CV.docx” (Cuc CTS/Chu ky so)")
+
+
+def test_report_template_parse_numbered_bold_and_markdown():
+    """1.6.0: bố cục mẫu báo cáo của người dùng – đề mục đánh số / in đậm / Markdown; hướng dẫn trong ngoặc; phần đầu,
+    phần cuối giữ nguyên; đoạn văn dài đánh số không phải đề mục; mục lớn có mục con không điền nội dung."""
+    from services.agent import report_tpl as RT
+    md = ("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nBAN CƠ YẾU\n**BÁO CÁO**\nKết quả công tác năm 2026\n\n"
+          "**I. ĐẶC ĐIỂM TÌNH HÌNH**\n(Khái quát bối cảnh)\n\n**II. KẾT QUẢ**\n**1. Công tác bảo mật**\n"
+          "1.1. Mã hóa thông tin\n1.2. Chứng thực số\n"
+          "1. Các đơn vị đã triển khai đầy đủ nhiệm vụ được giao trong năm, bảo đảm an toàn tuyệt đối thông tin bí mật nhà nước theo kế hoạch.\n"
+          "2. Công tác huấn luyện\n\nIII. TỒN TẠI, HẠN CHẾ\n\nNơi nhận:\n- Như trên;\n- Lưu: VT.\n")
+    t = RT.parse(md)
+    assert t["dau"][0].startswith("CỘNG HÒA") and "**BÁO CÁO**" in t["dau"]
+    assert [m["tieu_de"] for m in t["muc"]] == ["I. ĐẶC ĐIỂM TÌNH HÌNH", "II. KẾT QUẢ", "1. Công tác bảo mật", "1.1. Mã hóa thông tin",
+                                                "1.2. Chứng thực số", "2. Công tác huấn luyện", "III. TỒN TẠI, HẠN CHẾ"]
+    assert [m["la"] for m in t["muc"]] == [True, False, False, True, True, True, True]
+    assert t["muc"][0]["huong_dan"] == "(Khái quát bối cảnh)" and "triển khai đầy đủ" in t["muc"][4]["huong_dan"]
+    assert t["cuoi"][0] == "Nơi nhận:"
+    out = RT.assemble(t, {"M1": "Nội dung [S1]", "M4": "Mã hóa [S2]"}, "BC")
+    assert out.startswith("CỘNG HÒA") and "## I. ĐẶC ĐIỂM TÌNH HÌNH\n\nNội dung [S1]" in out
+    assert "### 1. Công tác bảo mật" in out and "#### 1.1. Mã hóa thông tin\n\nMã hóa [S2]" in out and out.rstrip().endswith("- Lưu: VT.")
+    md2 = "# Báo cáo\n\n## Tình hình chung\n\n## Kết quả\n\n### Kết quả A\n"
+    t2 = RT.parse(md2)
+    assert [m["tieu_de"] for m in t2["muc"]] == ["Báo cáo", "Tình hình chung", "Kết quả", "Kết quả A"]
+    assert len(RT.parse("Chỉ là một đoạn văn bản không có đề mục nào cả.")["muc"]) < 2
+    assert "M2 – " in RT.outline_text(RT.from_titles(RT.DEFAULT))
+
+
+def test_route_attachments_always_summarize_first():
+    """1.6.0: tệp đính kèm → tóm tắt (kể cả "phân tích"), nhiều tệp + "tổng hợp" → tổng hợp, góp ý → tham gia ý kiến."""
+    import asyncio
+    from services.orchestrator.pipelines import _generic_request, route
+    assert asyncio.run(route("Phân tích văn bản này", "tu_dong", 1)) == "tom_tat"
+    assert asyncio.run(route("Tóm tắt", "tu_dong", 1)) == "tom_tat"
+    assert asyncio.run(route("Tổng hợp báo cáo chung", "tu_dong", 3)) == "tong_hop"
+    assert asyncio.run(route("Góp ý dự thảo này", "tu_dong", 1)) == "gop_y"
+    assert _generic_request("Tóm tắt và phân tích văn bản này giúp tôi")
+    assert not _generic_request("Tóm tắt và đánh giá tác động tới công tác chứng thực số")

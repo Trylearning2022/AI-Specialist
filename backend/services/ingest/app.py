@@ -17,7 +17,8 @@ from aicommon.internal import ServiceError, SyncSvc, as_http
 from aicommon.markdown import dump_frontmatter, insert_ids, slugify, split_frontmatter
 from aicommon.security import UserCtx, can_access, current_user, require
 
-from .models import (CHO_DUYET, CHO_DUYET_CAP_2, DA_DUYET, DANG_DUYET, LOI, MOI, TU_CHOI, Document, Job)
+from . import batch as BT
+from .models import (CHO_DUYET, CHO_DUYET_CAP_2, DA_DUYET, DANG_DUYET, LOI, MOI, TU_CHOI, Batch, Document, Job)
 from .registry import DOCS
 
 app = create_app("ingest")
@@ -29,7 +30,7 @@ exact_svc = SyncSvc(S.exact_url)
 NHOM = {"van_ban_di": "Văn bản đơn vị đã ban hành", "van_ban_den": "Văn bản đến", "tai_lieu": "Tài liệu tham khảo"}
 # Thông tin bổ sung khi nạp hàng loạt kho văn bản (1.5.0): thư mục cấp 1 = cơ quan nhận/gửi, cấp 2 = chủ đề;
 # ban_nhap: bản nháp, bản trung gian (không dùng làm tiền lệ); _chi_quy_tac: trích metadata không gọi mô hình
-THEM_KEYS = {"co_quan_lien_quan", "chu_de", "thu_muc", "ten_tep", "ngay_sua_tep", "ban_nhap", "_chi_quy_tac"}
+THEM_KEYS = {"co_quan_lien_quan", "chu_de", "thu_muc", "ten_tep", "ngay_sua_tep", "ban_nhap", "_chi_quy_tac", "lo", "de_xuat_luong"}
 LOAI_PREFIX = {"quyet_dinh": "QD", "thong_tu": "TT", "nghi_dinh": "ND", "quy_dinh": "QyD", "huong_dan": "HD",
                "ke_hoach": "KH", "bao_cao": "BC", "cong_van": "CV", "to_trinh": "TTr", "bien_ban": "BB",
                "su_co": "SC", "tai_lieu_ky_thuat": "TLKT", "luat": "LUAT", "phap_lenh": "PL"}
@@ -94,6 +95,14 @@ async def upload(file: UploadFile = File(...), do_mat: int = Form(0), don_vi: st
     sha = hashlib.sha256(data).hexdigest()
     name = Path(file.filename or "tai-lieu").name[:200]
     with session() as s:
+        if meta.get("lo"):  # tệp của lô nạp cả thư mục (1.6.0): lô phải của người nạp, đang tải lên
+            b = s.get(Batch, str(meta["lo"]))
+            if not b or b.uploader != user.username or b.status != "dang_tai":
+                raise HTTPException(409, "Lô nạp không tồn tại hoặc đã kết thúc tải lên")
+            # trùng hoàn toàn với tài liệu/tệp đã nạp → bỏ qua (chạy lại cả thư mục an toàn, như tools.import_archive)
+            old = s.scalars(select(Job).where(Job.sha256 == sha, Job.status.not_in((TU_CHOI, LOI)))).first()
+            if old:
+                return {"id": old.id, "status": "bo_qua", "trung": old.doc_id or old.filename, "sha256": sha}
         dup = s.scalars(select(Document).where(Document.sha256 == sha)).first()
         job = Job(filename=name, sha256=sha, size=len(data), uploader=user.username, uploader_units=user.units,
                   meta=meta, warnings=[f"Tệp trùng hoàn toàn với tài liệu đã có: {dup.doc_id}"] if dup else [])
@@ -129,6 +138,87 @@ def from_markdown(req: MdJob, user: UserCtx = Depends(current_user)):
     _enqueue(jid)
     emit(user.username, "ingest.from_markdown", jid, {})
     return {"id": jid, "status": MOI}
+
+
+# ---------------- Lô nạp cả thư mục (1.6.0) ----------------
+class BatchNew(BaseModel):
+    ten: str = Field("", max_length=300)
+    nhom: str = "van_ban_di"
+    duyet: bool = False
+    nguong_nhap: float = Field(0.8, ge=0.5, le=1.0)
+
+
+class BatchDone(BaseModel):
+    bo_qua: list[dict] = Field(default_factory=list)   # [{tep, ly_do}] tệp trình duyệt bỏ qua, trùng, lỗi tải lên
+
+
+@app.post("/batches")
+def batch_new(req: BatchNew, user: UserCtx = Depends(current_user)):
+    """Mở lô: giao diện tải lần lượt từng tệp của thư mục (POST /jobs, them.lo = mã lô), rồi gọi /batches/{id}/xong."""
+    if req.nhom not in NHOM:
+        raise HTTPException(422, f"Nhóm tài liệu không hợp lệ: {req.nhom}")
+    duyet = req.duyet and user.has("reviewer", "admin")  # cán bộ thường: văn bản chờ kiểm duyệt như nạp từng tệp
+    with session() as s:
+        b = Batch(uploader=user.username, user=user.model_dump(), ten=req.ten,
+                  options={"nhom": req.nhom, "duyet": duyet, "nguong_nhap": req.nguong_nhap})
+        s.add(b)
+        s.flush()
+        out = {"id": b.id, "status": b.status, "options": b.options}
+    emit(user.username, "ingest.batch_new", out["id"], {"ten": req.ten, "nhom": req.nhom, "duyet": duyet})
+    return out
+
+
+def _own_batch(s, lo: str, user: UserCtx) -> Batch:
+    b = s.get(Batch, lo)
+    if not b or (b.uploader != user.username and not user.has("reviewer", "admin")):
+        raise HTTPException(404, "Không tìm thấy lô nạp")
+    return b
+
+
+@app.post("/batches/{lo}/xong")
+def batch_done(lo: str, req: BatchDone, user: UserCtx = Depends(current_user)):
+    """Kết thúc tải lên: tiến trình nền chờ xử lý xong cả lô → đánh dấu bản nháp → duyệt cả lô (nếu chọn)."""
+    with session() as s:
+        b = _own_batch(s, lo, user)
+        if b.status != "dang_tai":
+            raise HTTPException(409, "Lô đã kết thúc tải lên")
+        b.status = "dang_xu_ly"
+        b.skipped = [{"tep": str(x.get("tep", ""))[:500], "ly_do": str(x.get("ly_do", ""))[:300]} for x in req.bo_qua[:20000]]
+    from .worker import batch_check
+    batch_check.delay(lo)
+    return {"id": lo, "status": "dang_xu_ly"}
+
+
+@app.get("/batches")
+def batches(user: UserCtx = Depends(current_user)):
+    with session() as s:
+        q = select(Batch).order_by(Batch.created_at.desc()).limit(30)
+        if not user.has("reviewer", "admin"):
+            q = q.where(Batch.uploader == user.username)
+        return [{k: v for k, v in BT.summary(s, b).items() if k != "rows"} for b in s.scalars(q)]
+
+
+@app.get("/batches/{lo}")
+def batch_get(lo: str, user: UserCtx = Depends(current_user)):
+    with session() as s:
+        return BT.summary(s, _own_batch(s, lo, user))
+
+
+@app.get("/batches/{lo}/csv", response_class=PlainTextResponse)
+def batch_csv(lo: str, user: UserCtx = Depends(current_user)):
+    """Báo cáo lô (mở bằng Excel): từng tệp, trạng thái, thông tin trích được, bản nháp, lý do."""
+    import csv
+    import io
+    with session() as s:
+        d = BT.summary(s, _own_batch(s, lo, user))
+    buf = io.StringIO()
+    cols = ["tep", "trang_thai", "co_quan", "chu_de", "loai", "so_hieu", "ten", "do_mat", "ban_nhap", "ly_do", "doc_id", "job_id"]
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(d["rows"])
+    w.writerows({"tep": x["tep"], "trang_thai": "bo_qua", "ly_do": x["ly_do"]} for x in d["bo_qua"])
+    return PlainTextResponse("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="lo-nap-{lo[:8]}.csv"'})
 
 
 @app.get("/jobs")
@@ -207,9 +297,7 @@ def _doc_id_b(meta: dict, jid: str) -> str:
     return slugify(f"{pre}-{so}-{year}") if so else slugify(f"{pre}-{jid[:8]}")
 
 
-def _doc_id_a(meta: dict, jid: str) -> str:
-    base = slugify(str(meta.get("so_hieu") or meta.get("ten") or "TL"))[:40]
-    return f"TL-{base}-{jid[:6]}"
+_doc_id_a = BT.doc_id_a
 
 
 class Approve(BaseModel):
@@ -300,20 +388,28 @@ def _doc_visible(d: Document, user: UserCtx) -> bool:
 
 
 @app.get("/documents")
-def documents(q: str = "", loai: str = "", track: str = "", user: UserCtx = Depends(current_user)):
+def documents(q: str = "", loai: str = "", track: str = "", nhom: str = "", user: UserCtx = Depends(current_user)):
+    """loai: một hoặc nhiều loại, phân cách dấu phẩy. nhom (1.6.0, Kho dữ liệu theo danh mục): van_ban_di – kho văn bản
+    tham mưu; khac – mọi tài liệu không thuộc kho văn bản tham mưu."""
+    nhom_col = func.coalesce(Job.meta["nhom"].as_string(), "")
     with session() as s:
-        stmt = select(Document).order_by(Document.updated_at.desc()).limit(500)
+        stmt = select(Document, nhom_col).outerjoin(Job, Job.id == Document.job_id) \
+            .order_by(Document.updated_at.desc()).limit(500)
         if loai:
-            stmt = stmt.where(Document.loai == loai)
+            stmt = stmt.where(Document.loai.in_([x.strip() for x in loai.split(",") if x.strip()]))
         if track:
             stmt = stmt.where(Document.track == track)
+        if nhom == "khac":
+            stmt = stmt.where(nhom_col != "van_ban_di")
+        elif nhom:
+            stmt = stmt.where(nhom_col == nhom)
         if q:
             like = f"%{q}%"
             stmt = stmt.where(Document.title.ilike(like) | Document.so_hieu.ilike(like) | Document.doc_id.ilike(like))
         return [{"doc_id": d.doc_id, "track": d.track, "title": d.title, "so_hieu": d.so_hieu, "loai": d.loai,
-                 "do_mat": d.do_mat, "don_vi": d.don_vi, "ngay_ban_hanh": d.ngay_ban_hanh,
+                 "do_mat": d.do_mat, "don_vi": d.don_vi, "ngay_ban_hanh": d.ngay_ban_hanh, "nhom": n or "",
                  "trang_thai": d.trang_thai, "version": d.version, "commit": d.commit, "updated_at": d.updated_at}
-                for d in s.scalars(stmt) if _doc_visible(d, user)]
+                for d, n in s.execute(stmt) if _doc_visible(d, user)]
 
 
 @app.get("/documents/{doc_id}/markdown", response_class=PlainTextResponse)

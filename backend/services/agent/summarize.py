@@ -274,6 +274,9 @@ def run(ctx: Ctx):
     ctx.finish(md, {"kind_vb": kind, "summary": st.get("summary"), "sector": st.get("sector"),
                     "deadlines": st.get("deadlines"), "assignments": st.get("assignments"),
                     "stats": st.get("stats"), "meta": doc.meta})
+    # 1.6.0: yêu cầu ban đầu có phân tích, đánh giá → tạo tác vụ phân tích tiếp (dùng lại kết quả tóm tắt)
+    from .followup import after_summary
+    after_summary(ctx.id, ctx.user, inp)
 
 
 def _esc(s: str) -> str:

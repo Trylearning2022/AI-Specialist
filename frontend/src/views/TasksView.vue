@@ -1,7 +1,7 @@
 <template>
   <div class="page">
-    <PageHeader title="Tác vụ của tôi" icon="tasks" desc="Tác vụ dài chạy nền theo từng bước: phân tích văn bản, soạn văn bản tham mưu, tổng hợp báo cáo.">
-      <router-link v-for="(k, id) in TASK_KIND" :key="id" :to="k.path" class="btn sm" :class="{ ghost: id !== 'phan_tich' }">
+    <PageHeader title="Tác vụ của tôi" icon="tasks" desc="Tác vụ dài chạy nền theo từng bước: tóm tắt, phân tích văn bản, soạn văn bản tham mưu, tổng hợp báo cáo.">
+      <router-link v-for="(k, id) in NEW_KINDS" :key="id" :to="k.path" class="btn sm" :class="{ ghost: id !== 'tom_tat' }">
         <Icon :name="k.icon" :size="14" /> {{ k.label }}</router-link>
     </PageHeader>
 
@@ -39,6 +39,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
 import { fmtDate } from '../md'
 import { TASK_KIND, TASK_STATUS, elapsed } from '../tasks'
+const NEW_KINDS = Object.fromEntries(Object.entries(TASK_KIND).filter(([, k]) => !k.an))
 import Icon from '../components/Icon.vue'
 import PageHeader from '../components/PageHeader.vue'
 

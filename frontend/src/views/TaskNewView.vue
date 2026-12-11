@@ -22,6 +22,9 @@
           <h3>2. Trọng tâm cần tóm tắt kỹ (tùy chọn)</h3>
           <input v-model="f.yeu_cau" class="field" placeholder="Ví dụ: Nêu kỹ các nhiệm vụ giao cho đơn vị và thời hạn thực hiện" />
           <p class="muted small">Bố cục bản tóm tắt tự chọn theo loại văn bản (luật, nghị định, kế hoạch, báo cáo, công văn, tờ trình…).</p>
+          <h3>3. Phân tích chuyên sâu</h3>
+          <label class="small row"><input v-model="f.phan_tich_sau" type="checkbox" /> Phân tích chuyên sâu ngay sau khi tóm tắt (bộ tiêu chí ngành, điều luật, tiền lệ của đơn vị)</label>
+          <p class="muted small">Không chọn: tóm tắt xong, hệ thống hỏi đồng chí có cần phân tích hay không.</p>
         </template>
         <template v-if="kind === 'phan_tich'">
           <h3>2. Bộ tiêu chí phân tích của ngành</h3>
@@ -111,20 +114,38 @@
 
         <!-- ===================== Tổng hợp báo cáo ===================== -->
         <template v-if="kind === 'tong_hop'">
-          <h3>1. Báo cáo riêng lẻ cần tổng hợp</h3>
-          <DocPicker v-model="docs" multiple :loai="'bao_cao'" />
-          <FileDrop v-model="files" multiple compact />
-          <h3>2. Mẫu báo cáo tổng hợp</h3>
-          <div class="choice-grid">
+          <h3>1. Tài liệu đầu vào *</h3>
+          <p class="muted small">Báo cáo, kết quả, số liệu của các đơn vị, biên bản… – tải tệp lên hoặc chọn trong kho, không giới hạn loại.</p>
+          <FileDrop v-model="files" multiple />
+          <DocPicker v-model="docs" multiple />
+          <h3>2. Mẫu báo cáo</h3>
+          <div class="seg narrow" style="margin-bottom:.6rem">
+            <button :class="{ on: mauSrc === 'tep' }" @click="mauSrc = 'tep'">Mẫu của đồng chí</button>
+            <button :class="{ on: mauSrc === 'co_san' }" @click="mauSrc = 'co_san'">Mẫu có sẵn</button>
+            <button :class="{ on: mauSrc === 'tu_dong' }" @click="mauSrc = 'tu_dong'">Để hệ thống đề xuất bố cục</button>
+          </div>
+          <template v-if="mauSrc === 'tep'">
+            <FileDrop v-model="mauFiles" :multiple="false" compact />
+            <p class="muted small">Tệp mẫu (.docx, .md…) có các đề mục đánh số (I., 1., 1.1., a)…) hoặc in đậm, có thể kèm lời hướng dẫn trong
+              ngoặc dưới mỗi mục. Phần đầu (quốc hiệu, tên cơ quan) và phần cuối (Nơi nhận, người ký) của mẫu được giữ nguyên.</p>
+          </template>
+          <div v-else-if="mauSrc === 'co_san'" class="choice-grid">
             <label v-for="r in cat.reports" :key="r.name" :class="['choice', { on: f.skill === r.name }]">
               <input v-model="f.skill" type="radio" :value="r.name" /><b>{{ r.description }}</b><span class="muted small">{{ r.name }}</span>
             </label>
           </div>
+          <p v-else class="muted small">Hệ thống đề xuất bố cục theo yêu cầu và nội dung các tài liệu (tình hình chung, kết quả, tồn tại, phương hướng, kiến nghị…).</p>
           <h3>3. Thông tin báo cáo</h3>
-          <div class="form-grid">
-            <label>Tiêu đề *<input v-model="f.title" placeholder="Báo cáo tổng hợp tình hình tuần 45" /></label>
-            <label v-for="p in params" :key="p.ten">{{ p.nhan }}<input v-model="f.params[p.ten]" :type="p.kieu === 'date' ? 'date' : 'text'" /></label>
+          <div class="form-grid wide">
+            <label>Tiêu đề *<input v-model="f.title" placeholder="Báo cáo kết quả công tác bảo mật thông tin quý IV năm 2026" /></label>
+            <label>Yêu cầu, trọng tâm (tùy chọn)<textarea v-model="f.yeu_cau_bc" rows="3" class="field"
+              placeholder="Ví dụ: tập trung kết quả triển khai chữ ký số; nêu rõ khó khăn của từng đơn vị; kỳ báo cáo từ 01/10 đến 31/12" /></label>
+            <template v-if="mauSrc === 'co_san'">
+              <label v-for="p in params" :key="p.ten">{{ p.nhan }}<input v-model="f.params[p.ten]" :type="p.kieu === 'date' ? 'date' : 'text'" /></label>
+            </template>
           </div>
+          <p class="muted small">Nội dung từng tài liệu được chắt lọc vào đúng mục của mẫu; mỗi mục viết theo mẫu câu, văn phong của kho văn bản tham mưu.
+            Số liệu tổng hợp do chương trình tính, mỗi ý ghi nguồn để đối chiếu.</p>
         </template>
 
         <div class="row" style="margin-top:1.2rem">
@@ -157,17 +178,17 @@ import StepTimeline from '../components/StepTimeline.vue'
 const route = useRoute(), router = useRouter()
 const kind = computed(() => route.params.kind)
 const cat = ref({ criteria: [], drafts: [], reports: [], gop_y: { khia_canh: [] } })
-const files = ref([]), cvFiles = ref([]), docs = ref([]), src = ref('file'), busy = ref(false)
+const files = ref([]), cvFiles = ref([]), mauFiles = ref([]), docs = ref([]), src = ref('file'), busy = ref(false), mauSrc = ref('tep')
 const f = reactive({ text: '', bo_tieu_chi: '', yeu_cau: '', mau: '', chu_de: '', muc_dich: '', yeu_cau_them: '', co_quan_cap_tren: '',
-  don_vi: '', ky_hieu: '', dia_danh: '', noi_nhan: '', nguoi_ky: '', auto_confirm: false, skill: '', title: '', params: {},
+  don_vi: '', ky_hieu: '', dia_danh: '', noi_nhan: '', nguoi_ky: '', auto_confirm: false, phan_tich_sau: false, yeu_cau_bc: '', skill: '', title: '', params: {},
   cv_co_quan: '', cv_so_hieu: '', cv_ngay: '', ten_du_thao: '', che_do: '' })
 
 const META = {
   tom_tat: { title: 'Tóm tắt văn bản', icon: 'file', desc: 'Tóm tắt chuyên sâu theo bố cục của loại văn bản; cuối bản tóm tắt có một đoạn ngắn về nội dung liên quan đến ngành.',
-    note: 'Nhanh hơn Phân tích văn bản vì không áp bộ tiêu chí ngành. Cần đánh giá, đề xuất theo bộ tiêu chí thì dùng Phân tích văn bản.',
+    note: 'Tóm tắt xong, hệ thống hỏi có cần phân tích chuyên sâu không. Phân tích dùng lại kết quả tóm tắt (không đọc lại văn bản) nên nhanh hơn chạy riêng.',
     steps: [['Tiếp nhận, chuyển đổi', 'Đọc tệp, nhận dạng ký tự nếu là bản scan'], ['Nhận dạng loại văn bản', 'Chia phần; chương trình trích thời hạn, nhiệm vụ'],
       ['Đọc kỹ từng phần', 'Ghi chép chi tiết, giữ nguyên số liệu'], ['Viết bản tóm tắt', 'Bố cục theo loại văn bản'],
-      ['Nội dung liên quan đến ngành', 'Chương trình dò đoạn liên quan; một đoạn phân tích ngắn'], ['Hoàn thiện', 'Đánh dấu số liệu cần đối chiếu']] },
+      ['Nội dung liên quan đến ngành', 'Chương trình dò đoạn liên quan; một đoạn phân tích ngắn'], ['Hoàn thiện', 'Đánh dấu số liệu cần đối chiếu'], ['Phân tích chuyên sâu (tùy chọn)', 'Hỏi đồng chí sau khi tóm tắt xong']] },
   phan_tich: { title: 'Phân tích văn bản mới', icon: 'scan', desc: 'Tóm tắt và chỉ ra các vấn đề liên quan đến ngành, có trích dẫn căn cứ; chạy nền, theo dõi từng bước.',
     note: 'Trên máy chủ CPU, văn bản 20–30 trang có thể mất vài chục phút. Tác vụ tự nhường máy chủ mô hình khi có người hỏi đáp trực tiếp.',
     steps: [['Tiếp nhận, chuyển đổi', 'Đọc tệp, nhận dạng ký tự nếu là bản scan'], ['Cấu trúc, trích xuất', 'Chương trình trích thời hạn, nhiệm vụ, văn bản viện dẫn'],
@@ -177,10 +198,11 @@ const META = {
     note: 'Dự thảo do AI hỗ trợ soạn; người ký duyệt chịu trách nhiệm nội dung. Bản kèm căn cứ giúp rà soát từng ý.',
     steps: [['Thu thập căn cứ', 'Văn bản chuẩn (nguyên văn), tài liệu nội bộ, tài liệu chỉ định'], ['Lập dàn ý', 'Ý chính và căn cứ cho từng phần'],
       ['Chờ xác nhận dàn ý', 'Đồng chí sửa, duyệt dàn ý'], ['Viết từng phần', 'Mỗi phần chỉ dùng căn cứ đã gắn'], ['Kiểm chứng', 'Đánh dấu câu chưa có căn cứ'], ['Hoàn thiện thể thức', 'Bản sạch và bản kèm căn cứ']] },
-  tong_hop: { title: 'Tổng hợp báo cáo chung', icon: 'merge', desc: 'Lập báo cáo chung từ các báo cáo riêng lẻ; số liệu tổng hợp do chương trình tính, mỗi ý ghi nguồn.',
-    note: 'Số liệu mô hình trích ra nhưng không có trong văn bản gốc bị loại tự động và được ghi vào cảnh báo.',
-    steps: [['Đọc các báo cáo', 'Trong kho và tệp tải lên'], ['Tóm tắt, trích số liệu', 'Từng báo cáo'], ['Tính bảng số liệu', 'Chương trình cộng tổng theo chỉ tiêu'],
-      ['Viết báo cáo theo mẫu', 'Mỗi ý ghi nguồn [S#]'], ['Kiểm chứng, phụ lục', 'Bảng số liệu, danh mục nguồn']] },
+  tong_hop: { title: 'Tổng hợp báo cáo', icon: 'merge', desc: 'Lập báo cáo theo mẫu của đồng chí từ các tài liệu riêng lẻ: chắt lọc nội dung vào từng mục, viết theo văn phong của đơn vị; số liệu do chương trình tính.',
+    note: 'Ý và số liệu mô hình đưa ra nhưng không có trong tài liệu gốc bị loại tự động và ghi vào cảnh báo. Mỗi ý trong báo cáo ghi nguồn [S#] để đối chiếu.',
+    steps: [['Đọc tài liệu, mẫu', 'Tệp tải lên và tài liệu trong kho'], ['Nhận diện bố cục mẫu', 'Các mục, hướng dẫn; không có mẫu: đề xuất bố cục'],
+      ['Chắt lọc theo mục', 'Từng tài liệu: ý thuộc mục nào, số liệu'], ['Tính bảng số liệu', 'Chương trình cộng tổng theo chỉ tiêu'],
+      ['Viết từng mục', 'Theo mẫu câu, văn mẫu của kho văn bản tham mưu'], ['Kiểm chứng, phụ lục', 'Bảng số liệu, danh mục nguồn']] },
 }
 // Công văn – hình thức tham gia ý kiến: cùng phân hệ soạn thảo, quy trình rà soát dự thảo
 const GOPY_META = {
@@ -203,7 +225,9 @@ const valid = computed(() => {
   if (['phan_tich', 'tom_tat'].includes(kind.value)) return src.value === 'file' ? upIds.value.length > 0 : src.value === 'doc' ? docs.value.length > 0 : f.text.trim().length >= 80
   if (kind.value === 'soan_thao' && isGopY.value) return upIds.value.length > 0 && !cvFiles.value.some((x) => x.uploading) && f.don_vi.trim().length >= 2
   if (kind.value === 'soan_thao') return f.mau && f.chu_de.trim().length >= 5
-  return f.skill && f.title.trim().length >= 3 && (docs.value.length || upIds.value.length)
+  if (mauFiles.value.some((x) => x.uploading)) return false
+  const mauOk = mauSrc.value === 'tep' ? mauFiles.value.some((x) => x.id) : mauSrc.value === 'co_san' ? !!f.skill : true
+  return mauOk && f.title.trim().length >= 3 && (docs.value.length || upIds.value.length)
 })
 const hint = computed(() => (valid.value ? 'Tác vụ chạy nền – có thể chuyển sang việc khác, theo dõi ở thanh bên.' : 'Điền các mục bắt buộc (*)'))
 
@@ -219,7 +243,7 @@ onMounted(async () => {
   f.skill = cat.value.reports.find((r) => r.name === 'tong-hop-bao-cao-chung')?.name || cat.value.reports[0]?.name || ''
   if (route.query.docs) docs.value = String(route.query.docs).split(',').filter(Boolean).map((id) => ({ doc_id: id, title: id }))
 })
-watch(kind, () => { files.value = []; cvFiles.value = []; docs.value = [] })
+watch(kind, () => { files.value = []; cvFiles.value = []; mauFiles.value = []; docs.value = [] })
 watch(isGopY, () => { files.value = []; cvFiles.value = [] })
 
 async function create() {
@@ -227,7 +251,7 @@ async function create() {
   try {
     let input = {}, title = ''
     if (['phan_tich', 'tom_tat'].includes(kind.value)) {
-      input = kind.value === 'tom_tat' ? { yeu_cau: f.yeu_cau.trim() } : { bo_tieu_chi: f.bo_tieu_chi, yeu_cau: f.yeu_cau.trim() }
+      input = kind.value === 'tom_tat' ? { yeu_cau: f.yeu_cau.trim(), ...(f.phan_tich_sau ? { phan_tich_sau: {} } : {}) } : { bo_tieu_chi: f.bo_tieu_chi, yeu_cau: f.yeu_cau.trim() }
       if (src.value === 'file') input.upload_id = upIds.value[0]
       else if (src.value === 'doc') input.doc_id = docs.value[0].doc_id
       else input.text = f.text
@@ -240,7 +264,9 @@ async function create() {
       input = { mau, che_do: f.che_do, chu_de, muc_dich, yeu_cau_them, co_quan_cap_tren, don_vi, ky_hieu, dia_danh, noi_nhan, nguoi_ky, auto_confirm,
         doc_ids: docs.value.map((d) => d.doc_id), upload_ids: upIds.value }
     } else {
-      input = { skill: f.skill, params: f.params, doc_ids: docs.value.map((d) => d.doc_id), upload_ids: upIds.value }
+      input = { doc_ids: docs.value.map((d) => d.doc_id), upload_ids: upIds.value, yeu_cau: f.yeu_cau_bc.trim(),
+        ...(mauSrc.value === 'tep' ? { mau_upload_id: mauFiles.value.find((x) => x.id)?.id } : {}),
+        ...(mauSrc.value === 'co_san' ? { skill: f.skill, params: f.params } : {}) }
       title = f.title
     }
     const t = await api.post('/agent/tasks', { kind: kind.value, title, input })

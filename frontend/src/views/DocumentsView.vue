@@ -1,11 +1,11 @@
 <template>
-  <div class="page">
-  <PageHeader title="Danh mục tài liệu" icon="folder" desc="Tài liệu đã nạp và duyệt; phạm vi hiển thị theo quyền và độ mật của tài khoản." />
+  <div :class="{ page: !embedded }">
+  <PageHeader v-if="!embedded" title="Danh mục tài liệu" icon="folder" desc="Tài liệu đã nạp và duyệt; phạm vi hiển thị theo quyền và độ mật của tài khoản." />
   <div class="card toolbar">
     <input v-model="q" placeholder="Tên, số hiệu, mã tài liệu" @keyup.enter="load" />
-    <select v-model="loai" @change="load"><option value="">Mọi loại</option>
+    <select v-if="!loaiCo" v-model="loai" @change="load"><option value="">Mọi loại</option>
       <option v-for="(v, k) in LOAI" :key="k" :value="k">{{ v }}</option></select>
-    <select v-model="track" @change="load"><option value="">Mọi luồng</option>
+    <select v-if="!trackCo" v-model="track" @change="load"><option value="">Mọi luồng</option>
       <option value="A">Luồng A – tham khảo</option><option value="B">Luồng B – văn bản chuẩn</option></select>
     <button class="btn" @click="load"><Icon name="filter" :size="15" /> Lọc</button>
   </div>
@@ -33,6 +33,8 @@
 </template>
 
 <script setup>
+// embedded: hiển thị trong một thẻ của Kho dữ liệu (1.6.0), không có tiêu đề trang
+const props = defineProps({ embedded: Boolean, nhom: { type: String, default: '' }, loaiCo: { type: String, default: '' }, trackCo: { type: String, default: '' } })
 import { nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
@@ -54,7 +56,10 @@ onMounted(async () => {
     document.querySelector('.doc-open')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 })
-async function load() { docs.value = await api.get('/ingest/documents', { q: q.value, loai: loai.value, track: track.value }) }
+async function load() {
+  docs.value = await api.get('/ingest/documents', { q: q.value, loai: props.loaiCo || loai.value, track: props.trackCo || track.value, nhom: props.nhom })
+}
+defineExpose({ load })
 async function view(d) { cur.value = d; curMd.value = (await api.get(`/ingest/documents/${d.doc_id}/markdown`)).replace(/^---[\s\S]*?\n---\n/, '') }
 async function revoke(d) {
   if (!(await confirmBox(`Thu hồi tài liệu ${d.doc_id} khỏi mọi kho (chỉ mục tìm kiếm, kho chuẩn)?`, { title: 'Thu hồi tài liệu', ok: 'Thu hồi', danger: true }))) return

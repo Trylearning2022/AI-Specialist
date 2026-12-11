@@ -2,6 +2,7 @@
 
 Chạy sau tests/run_stack.py (hoặc run_stack.sh):  python -m pytest -q tests/test_agent_e2e.py
 """
+import json
 import time
 
 from tests.test_e2e import H, c, seeded, sse, wait_job  # noqa: F401  (seeded: fixture nạp dữ liệu mẫu)
@@ -80,13 +81,21 @@ def test_analyze_uploaded_document_report_with_verified_quotes():
     assert c.get(f"/api/agent/tasks/{t['id']}", headers=H("kiemduyet1")).status_code == 404
 
 
-def test_chat_with_attachment_creates_analysis_task():
+def test_chat_with_attachment_summarizes_then_analyzes():
+    """1.6.0: "Phân tích văn bản này" → tóm tắt trước, tóm tắt xong tự phân tích (câu lệnh chung: không có câu hỏi riêng)."""
     uid = upload("van-ban-moi.md", NEW_DOC)
     ev = sse({"message": "Phân tích văn bản này giúp tôi", "attachments": [uid]})
     fin = ev[-1][1]
-    assert fin["route"] == "phan_tich" and fin["task"]["kind"] == "phan_tich"
-    t = wait_task(fin["task"]["id"])
+    assert fin["route"] == "tom_tat" and fin["task"]["kind"] == "tom_tat"
+    t = wait_task(fin["task"]["id"], until=("xong", "loi"))
     assert t["status"] == "xong" and t["conversation_id"] == fin["conversation_id"]
+    for _ in range(20):
+        t = c.get(f"/api/agent/tasks/{t['id']}", headers=H("canbo")).json()
+        if (t["artifacts"].get("phan_tich") or {}).get("task_id"):
+            break
+        time.sleep(1)
+    a = wait_task(t["artifacts"]["phan_tich"]["task_id"], until=("xong", "loi"))
+    assert a["status"] == "xong" and a["input"]["yeu_cau"] == "" and a["conversation_id"] == fin["conversation_id"]
 
 
 def test_summary_task_deep_with_short_sector_section():
@@ -543,3 +552,142 @@ def test_analysis_and_gopy_use_knowledge_card_precedents(tmp_path):
     t2 = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "phan_tich", "input": {"upload_id": uid2}}).json()
     t2 = wait_task(t2["id"], until=("xong", "loi"), timeout=300)
     assert t2["status"] == "xong" and final_id not in {x["doc_id"] for x in t2["artifacts"]["tien_le"]}
+
+
+# ---------------------------------------------------------------- 1.6.0
+def test_summary_then_followup_analysis_reuses_summary():
+    """Phân tích lồng vào tóm tắt: tóm tắt xong mới tạo phân tích; phân tích dùng lại kết quả tóm tắt; không tạo trùng."""
+    uid = upload("ke-hoach-tiep.md", NEW_DOC)
+    s = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "tom_tat", "input": {"upload_id": uid}}).json()
+    assert c.post(f"/api/agent/tasks/{s['id']}/phan-tich", headers=H("canbo"), json={}).status_code in (409, 200)
+    s = wait_task(s["id"], until=("xong", "loi"))
+    assert s["status"] == "xong", s
+    a = c.post(f"/api/agent/tasks/{s['id']}/phan-tich", headers=H("canbo"), json={"yeu_cau": ""}).json()
+    assert a["kind"] == "phan_tich"
+    again = c.post(f"/api/agent/tasks/{s['id']}/phan-tich", headers=H("canbo"), json={}).json()
+    assert again["id"] == a["id"] and again["moi"] is False
+    assert c.post(f"/api/agent/tasks/{s['id']}/phan-tich", headers=H("kiemduyet1"), json={}).status_code == 404
+    t = wait_task(a["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    assert t["input"]["tu_tom_tat"] == s["id"]
+    steps = {p["id"]: p for p in t["plan"]}
+    assert "Dùng lại" in steps["tom_tat"]["out"] and "Dùng lại" in steps["tiep_nhan"]["out"]
+    assert "Nhận định chung" in t["result"]
+    s2 = c.get(f"/api/agent/tasks/{s['id']}", headers=H("canbo")).json()
+    assert s2["artifacts"]["phan_tich"]["task_id"] == a["id"]
+
+
+def test_chat_attachment_summarizes_and_auto_analyzes_when_asked():
+    """Trò chuyện: tệp đính kèm luôn tóm tắt trước; yêu cầu có đánh giá → tóm tắt xong tự tạo phân tích; bỏ qua được."""
+    uid = upload("ke-hoach-chat.md", NEW_DOC)
+    fin = sse({"message": "Tóm tắt và đánh giá tác động tới công tác chứng thực số của đơn vị", "attachments": [uid]})[-1][1]
+    assert fin["route"] == "tom_tat" and fin["task"]["kind"] == "tom_tat"
+    s = wait_task(fin["task"]["id"], until=("xong", "loi"))
+    assert s["status"] == "xong"
+    for _ in range(20):
+        s = c.get(f"/api/agent/tasks/{s['id']}", headers=H("canbo")).json()
+        if (s["artifacts"].get("phan_tich") or {}).get("task_id"):
+            break
+        time.sleep(1)
+    a = c.get(f"/api/agent/tasks/{s['artifacts']['phan_tich']['task_id']}", headers=H("canbo")).json()
+    assert a["kind"] == "phan_tich" and "chứng thực số" in a["input"]["yeu_cau"]
+    # chỉ tóm tắt → không tự phân tích; người dùng chọn "Không cần"
+    uid2 = upload("ke-hoach-chat-2.md", NEW_DOC)
+    fin2 = sse({"message": "Tóm tắt văn bản này", "attachments": [uid2]})[-1][1]
+    s2 = wait_task(fin2["task"]["id"], until=("xong", "loi"))
+    assert not s2["artifacts"].get("phan_tich")
+    assert c.post(f"/api/agent/tasks/{s2['id']}/phan-tich/bo-qua", headers=H("canbo")).json()["ok"]
+    assert c.get(f"/api/agent/tasks/{s2['id']}", headers=H("canbo")).json()["artifacts"]["phan_tich"]["bo_qua"]
+
+
+TEMPLATE = """CƠ QUAN A
+BÁO CÁO
+Kết quả công tác tuần 46/2026
+
+I. TÌNH HÌNH CHUNG
+(Nêu khái quát tình hình trong tuần)
+
+II. KẾT QUẢ THỰC HIỆN
+1. Xử lý sự cố
+(Số sự cố, kết quả xử lý của từng đơn vị)
+2. Cấp phát thiết bị
+
+III. KIẾN NGHỊ
+
+Nơi nhận:
+- Lãnh đạo Cục;
+- Lưu: VT.
+"""
+
+
+def test_synthesis_with_user_template_sections_and_numbers():
+    """Tổng hợp theo mẫu người dùng tải lên: giữ phần đầu, phần cuối, đề mục của mẫu; ý xếp vào mục lá; số liệu do
+    chương trình tính; ý, số liệu bịa và mã mục lạ bị loại."""
+    u1 = upload("bc-dv1.md", "# Báo cáo tuần Đơn vị 1\n\nTrong tuần xử lý 5 sự cố tại các phòng nghiệp vụ, cấp phát 12 thiết bị cho cán bộ mới.\n")
+    u2 = upload("bc-dv2.md", "# Báo cáo tuần Đơn vị 2\n\nTrong tuần xử lý 3 sự cố mạng nội bộ, cấp phát 4 thiết bị lưu khóa bí mật.\n")
+    m = upload("mau-bao-cao-tuan.md", TEMPLATE)
+    t = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "tong_hop", "title": "Báo cáo tổng hợp tuần 46",
+               "input": {"upload_ids": [u1, u2], "mau_upload_id": m, "yeu_cau": "nêu rõ từng đơn vị"}}).json()
+    assert "path" not in str(t)
+    t = wait_task(t["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    a, r = t["artifacts"], t["result"]
+    assert a["mau"] == "mau-bao-cao-tuan.md" and "path" not in str(t["input"])
+    titles = [x["tieu_de"] for x in a["bo_cuc"]]
+    assert titles == ["I. TÌNH HÌNH CHUNG", "II. KẾT QUẢ THỰC HIỆN", "1. Xử lý sự cố", "2. Cấp phát thiết bị", "III. KIẾN NGHỊ"]
+    assert [x["la"] for x in a["bo_cuc"]] == [True, False, True, True, True]
+    assert r.startswith("CƠ QUAN A") and "Nơi nhận:" in r and "[S1]" in r and "[S2]" in r
+    assert "98765" not in r and "Mã mục không tồn tại" not in r
+    tbl = {(x["chi_tieu"], x["don_vi_tinh"]): x["tong"] for x in a["table"]}
+    assert tbl[("Số sự cố", "sự cố")] == 8 and tbl[("Số thiết bị", "thiết bị")] == 16
+    assert any("123456" in w for w in t["warnings"]) and any("98765" in w for w in t["warnings"])
+
+
+def test_folder_batch_upload_marks_drafts_and_approves(tmp_path):
+    """Kho dữ liệu – nạp cả thư mục từ giao diện: lô, metadata thư mục, bản nháp trong cùng thư mục, tệp trùng bỏ qua,
+    duyệt cả lô (cán bộ kiểm duyệt); lọc danh mục theo nhóm."""
+    tag = str(int(time.time()) + 13)
+    body = ["CƠ QUAN A", f"Số: {tag[-3:]}/CYA-KT", "V/v đề nghị cấp bổ sung thiết bị lưu khóa bí mật",
+            "Kính gửi: Ban Cơ yếu Chính phủ",
+            f"Cơ quan A đề nghị cấp bổ sung thiết bị lưu khóa bí mật cho cán bộ mới (mã lô {tag}); đồng thời đề nghị "
+            "hướng dẫn quy trình bàn giao, thu hồi thiết bị khi cán bộ chuyển công tác, bảo đảm an toàn khóa bí mật."]
+    files = {}
+    for name, extra in (("CV de nghi.docx", ["Trân trọng."]), ("CV de nghi - ban nhap.docx", [])):
+        p = tmp_path / name
+        _docx(p, body + extra, ["Nơi nhận:", "- Như trên;", "- Lưu: VT."])
+        files[name] = p.read_bytes()
+    lo = c.post("/api/ingest/batches", headers=H("kiemduyet1"), json={"ten": "Kho thu", "nhom": "van_ban_di", "duyet": True}).json()
+    assert lo["options"]["duyet"] is True
+    for name, data in files.items():
+        them = {"lo": lo["id"], "co_quan_lien_quan": "Ban Co yeu", "chu_de": "Thiet bi", "thu_muc": "Ban Co yeu/Thiet bi",
+                "ten_tep": name, "ngay_sua_tep": "2026-12-01T00:00:00Z", "_chi_quy_tac": True}
+        r = c.post("/api/ingest/jobs", headers=H("kiemduyet1"), files={"file": (name, data)},
+                   data={"do_mat": "0", "don_vi": "chung", "nhom": "van_ban_di", "them": json.dumps(them)})
+        assert r.status_code == 200, r.text
+    dup = c.post("/api/ingest/jobs", headers=H("kiemduyet1"), files={"file": ("trung.docx", files["CV de nghi.docx"])},
+                 data={"do_mat": "0", "nhom": "van_ban_di", "them": json.dumps({"lo": lo["id"]})}).json()
+    assert dup["status"] == "bo_qua"
+    assert c.post(f"/api/ingest/batches/{lo['id']}/xong", headers=H("kiemduyet1"),
+                  json={"bo_qua": [{"tep": "Thumbs.db", "ly_do": "tệp tạm"}]}).json()["status"] == "dang_xu_ly"
+    assert c.post(f"/api/ingest/batches/{lo['id']}/xong", headers=H("kiemduyet1"), json={}).status_code == 409
+    b = None
+    for _ in range(180):
+        b = c.get(f"/api/ingest/batches/{lo['id']}", headers=H("kiemduyet1")).json()
+        if b["status"] in ("xong", "loi"):
+            break
+        time.sleep(1)
+    assert b["status"] == "xong", b
+    assert b["stats"]["ban_nhap"] == 1 and b["so_tep"] == 2 and b["bo_qua"][0]["tep"] == "Thumbs.db"
+    rows = {r["tep"]: r for r in b["rows"]}
+    assert rows["Ban Co yeu/Thiet bi/CV de nghi - ban nhap.docx"]["ban_nhap"] is True
+    assert rows["Ban Co yeu/Thiet bi/CV de nghi.docx"]["trang_thai"] == "da_duyet"
+    assert c.get(f"/api/ingest/batches/{lo['id']}", headers=H("canbo")).status_code == 404
+    docs = c.get("/api/ingest/documents", headers=H("kiemduyet1"), params={"nhom": "van_ban_di"}).json()
+    assert rows["Ban Co yeu/Thiet bi/CV de nghi.docx"]["doc_id"] in {d["doc_id"] for d in docs}
+    assert all(d["nhom"] == "van_ban_di" for d in docs)
+    other = c.get("/api/ingest/documents", headers=H("kiemduyet1"), params={"nhom": "khac"}).json()
+    assert all(d["nhom"] != "van_ban_di" for d in other)
+    csv_txt = c.get(f"/api/ingest/batches/{lo['id']}/csv", headers=H("kiemduyet1")).text
+    assert "ban_nhap" in csv_txt and "Thumbs.db" in csv_txt
+    # cán bộ thường: không duyệt cả lô được (văn bản chờ kiểm duyệt)
+    assert c.post("/api/ingest/batches", headers=H("canbo"), json={"nhom": "van_ban_di", "duyet": True}).json()["options"]["duyet"] is False

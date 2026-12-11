@@ -29,6 +29,9 @@
       </router-link>
       <button v-if="t && ['cho', 'dang_chay', 'cho_xac_nhan'].includes(t.status)" class="btn ghost sm" @click="cancel">Hủy</button>
     </div>
+    <!-- 1.6.0: tóm tắt xong → hỏi phân tích chuyên sâu; tác vụ phân tích tiếp theo hiện ngay bên dưới -->
+    <AnalyzeOffer v-if="!linkedId" compact :task="t" @created="child = $event" />
+    <TaskCard v-if="linkedId" :task="{ id: linkedId, kind: 'phan_tich', title: 'Phân tích chuyên sâu' }" class="tc-child" />
   </div>
 </template>
 
@@ -38,11 +41,13 @@ import { api } from '../api'
 import { TASK_KIND, TASK_STATUS, elapsed, refreshActive, useTask } from '../tasks'
 import { confirmBox, toast } from '../ui'
 import Icon from './Icon.vue'
+import AnalyzeOffer from './AnalyzeOffer.vue'
 import StepTimeline from './StepTimeline.vue'
 
 const props = defineProps({ task: { type: Object, required: true } })
 const { task: t, reload } = useTask(() => props.task.id)
-const open = ref(false)
+const open = ref(false), child = ref(null)
+const linkedId = computed(() => child.value?.id || t.value?.artifacts?.phan_tich?.task_id || '')
 const kind = computed(() => TASK_KIND[props.task.kind] || { label: props.task.kind_label, icon: 'tasks' })
 const st = computed(() => TASK_STATUS[t.value?.status || props.task.status] || TASK_STATUS.cho)
 const current = computed(() => t.value?.plan?.find((p) => p.id === t.value.current) || t.value?.plan?.find((p) => p.status === 'cho_xac_nhan'))

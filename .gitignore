@@ -24,3 +24,9 @@ out-models/
 documents/
 .env.*
 !.env.example
+# Báo cáo, tài liệu Word ở thư mục gốc; ảnh container xuất lẻ; cấu hình công cụ phát triển – không đưa vào gói mã nguồn
+/*.docx
+/*.doc
+/*.tar
+/*.tar.sha256
+.claude/

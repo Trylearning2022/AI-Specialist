@@ -1,6 +1,6 @@
 <template>
-  <div class="page">
-    <PageHeader title="Văn bản chuẩn" icon="scale" desc="Nguyên văn từ kho Markdown đã duyệt hai cấp – không qua mô hình, không dùng chỉ mục vector." />
+  <div :class="{ page: !embedded }">
+    <PageHeader v-if="!embedded" back="/du-lieu?tab=chuan" title="Văn bản chuẩn" icon="scale" desc="Nguyên văn từ kho Markdown đã duyệt hai cấp – không qua mô hình, không dùng chỉ mục vector." />
     <div class="card toolbar">
       <input v-model="q" placeholder="Từ khóa, số hiệu, hoặc “Điều 5 khoản 2 …” (gõ có dấu hoặc không dấu)" @keyup.enter="search" />
       <button class="btn" @click="search"><Icon name="search" :size="16" /> Tìm</button>
@@ -64,6 +64,8 @@
 </template>
 
 <script setup>
+// embedded: hiển thị trong một thẻ của Kho dữ liệu (1.6.0), không có tiêu đề trang
+defineProps({ embedded: Boolean })
 import { copyText } from '../clipboard'
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

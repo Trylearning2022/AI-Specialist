@@ -32,6 +32,7 @@ from aicommon.resources import list_skills
 from aicommon.security import UserCtx, current_user, require
 
 from . import docs as D
+from . import followup as FU
 from .criteria import criteria_sets, draft_templates, get_draft_template
 from .models import (
     ACTIVE,
@@ -208,6 +209,8 @@ def _out(t: Task, full: bool = False) -> dict:
         inp = {k: v for k, v in (t.input or {}).items() if k not in ("path", "text")}
         if inp.get("uploads"):
             inp["uploads"] = [{"filename": u["filename"]} for u in inp["uploads"]]
+        if isinstance(inp.get("mau"), dict):
+            inp["mau"] = {"filename": inp["mau"].get("filename", "")}
         d.update(input=inp, result=t.result, artifacts=t.artifacts, log=t.log,
                  confirm=(t.state or {}).get(f"confirm_{(t.state or {}).get('awaiting')}") if t.status == CHO_XAC_NHAN else None,
                  awaiting=(t.state or {}).get("awaiting") if t.status == CHO_XAC_NHAN else None)
@@ -259,11 +262,23 @@ def create_task(req: CreateTask, user: UserCtx) -> dict:
             inp["uploads"] = _uploads(inp.pop("upload_ids", []) or [], user)
             title = req.title or f"{tpl['ten_loai']}: {inp['chu_de'][:200]}"
     else:
-        if not any(s["name"] == inp.get("skill") and s["meta"].get("loai") == "tong_hop" for s in list_skills()):
+        # 1.6.0: mẫu báo cáo do người dùng đưa lên (mau_upload_id), hoặc mẫu có sẵn (skill), hoặc không có mẫu
+        # (hệ thống đề xuất bố cục)
+        if inp.get("skill") and not any(s["name"] == inp["skill"] and s["meta"].get("loai") == "tong_hop" for s in list_skills()):
             raise HTTPException(400, "Mẫu báo cáo tổng hợp không tồn tại")
+        if inp.get("mau_upload_id"):
+            inp["mau"] = _uploads([inp.pop("mau_upload_id")], user)[0]
+            inp.pop("skill", None)
         inp["uploads"] = _uploads(inp.pop("upload_ids", []) or [], user)
+        if inp.pop("tu_nhan_mau", False) and not inp.get("mau") and not inp.get("skill") and len(inp["uploads"]) > 1:
+            # trò chuyện: tệp đính kèm có tên "mẫu…/template…" là mẫu báo cáo, các tệp còn lại là tài liệu đầu vào
+            m = next((u for u in inp["uploads"] if _RE_MAU.search(u["filename"])), None)
+            if m:
+                inp["mau"] = m
+                inp["uploads"] = [u for u in inp["uploads"] if u is not m]
         if not inp.get("doc_ids") and not inp["uploads"]:
-            raise HTTPException(400, "Cần chọn ít nhất một báo cáo đầu vào")
+            raise HTTPException(400, "Cần chọn ít nhất một tài liệu đầu vào")
+        inp["yeu_cau"] = str(inp.get("yeu_cau") or "")[:1000]
         title = req.title or "Báo cáo tổng hợp"
     with session() as s:
         t = Task(kind=req.kind, title=title[:300], owner_sub=user.sub, owner=user.model_dump(), input=inp,
@@ -368,6 +383,34 @@ def confirm(tid: str, req: Confirm, user: UserCtx = Depends(current_user)):
     return {"ok": True}
 
 
+class FollowUp(BaseModel):
+    bo_tieu_chi: str = Field("", max_length=120)
+    yeu_cau: str = Field("", max_length=500)
+
+
+@app.post("/tasks/{tid}/phan-tich")
+def followup_analysis(tid: str, req: FollowUp, user: UserCtx = Depends(current_user)):
+    """1.6.0 – tóm tắt xong, người dùng chọn phân tích chuyên sâu: tác vụ phân tích dùng lại kết quả tóm tắt."""
+    try:
+        out = FU.create_analysis(tid, user, req.bo_tieu_chi, req.yeu_cau)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if out.get("moi"):
+        emit(user.username, "agent.create", out["id"], {"kind": "phan_tich", "title": out["title"], "tu_tom_tat": tid})
+    return out
+
+
+@app.post("/tasks/{tid}/phan-tich/bo-qua")
+def followup_skip(tid: str, user: UserCtx = Depends(current_user)):
+    try:
+        FU.skip_analysis(tid, user)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    return {"ok": True}
+
+
 @app.post("/tasks/{tid}/retry")
 def retry(tid: str, user: UserCtx = Depends(current_user)):
     """Chạy lại tác vụ lỗi/đã hủy: các bước đã xong được giữ, chạy tiếp từ bước lỗi."""
@@ -401,6 +444,8 @@ def edit_result(tid: str, req: EditResult, user: UserCtx = Depends(current_user)
 
 GOPY_SKILL = "soan-cong-van-gop-y"
 _RE_GOPY = re.compile(r"\b(tham gia ý kiến|góp ý|cho ý kiến)\b", re.I)
+# tệp mẫu báo cáo đính kèm trong trò chuyện (1.6.0): tên có "mẫu", "mau", "template", "biểu mẫu"
+_RE_MAU = re.compile(r"(?i)(m[ẫa]u|template|bi[ểe]u\s*m)")
 
 
 def is_gopy(t: Task) -> bool:

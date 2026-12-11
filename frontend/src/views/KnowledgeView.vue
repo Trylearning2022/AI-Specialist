@@ -1,11 +1,13 @@
 <template>
   <!-- Kho văn bản tham mưu (1.5.0): thẻ tri thức từng văn bản đã ban hành (quan điểm, kiến nghị của đơn vị kèm câu trích
        nguyên văn) và bộ văn phong theo loại văn bản. Cán bộ kiểm duyệt sửa thẻ, loại văn bản khỏi tiền lệ. -->
-  <div class="page">
-    <PageHeader title="Kho văn bản tham mưu" icon="book"
+  <div :class="{ page: !embedded }">
+    <PageHeader v-if="!embedded" title="Kho văn bản tham mưu" icon="book"
                 desc="Đơn vị đã xử lý vấn đề gì, nêu quan điểm, kiến nghị gì – dùng làm tiền lệ khi phân tích, tham gia ý kiến, soạn thảo.">
       <button v-if="isReviewer" class="btn sm" :disabled="busy" @click="runNow"><Icon name="play" :size="14" /> Trích thẻ ngay</button>
     </PageHeader>
+    <div v-else-if="isReviewer" class="row" style="margin-bottom:.6rem"><span class="grow" />
+      <button class="btn sm" :disabled="busy" @click="runNow"><Icon name="play" :size="14" /> Trích thẻ ngay</button></div>
 
     <div v-if="isReviewer && stats" class="kpis">
       <Kpi label="Thẻ đã trích" :value="stats.trang_thai.xong || 0" icon="check" :sub="`Đang chờ: ${stats.trang_thai.cho || 0}`" />
@@ -46,7 +48,7 @@
           <div v-if="c.status === 'xong'" class="muted small">{{ c.so_quan_diem }} quan điểm · {{ c.so_kien_nghi }} kiến nghị</div>
           <div v-else-if="c.reason" class="muted small">{{ c.reason }}</div>
         </div>
-        <p v-if="!items.length" class="empty">{{ loaded ? 'Chưa có văn bản phù hợp. Nạp kho bằng công cụ tools.import_archive (xem hướng dẫn).' : 'Đang tải…' }}</p>
+        <p v-if="!items.length" class="empty">{{ loaded ? 'Chưa có văn bản phù hợp. Nạp kho tại Kho dữ liệu › Kho văn bản tham mưu (chọn cả thư mục).' : 'Đang tải…' }}</p>
         <p v-if="total > items.length" class="muted small">Hiển thị {{ items.length }}/{{ total }} – thu hẹp bộ lọc để xem văn bản khác.</p>
       </div>
 
@@ -144,6 +146,8 @@
 </template>
 
 <script setup>
+// embedded: hiển thị trong một thẻ của Kho dữ liệu (1.6.0), không có tiêu đề trang
+defineProps({ embedded: Boolean })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
 import { has } from '../auth'

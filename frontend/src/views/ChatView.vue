@@ -11,15 +11,16 @@
       <div ref="box" class="thread" @scroll="onScroll">
         <div v-if="!chat.messages.length" class="welcome">
           <img src="/logo.png" class="welcome-logo" alt="" />
-          <h2>Xin chào{{ name ? ' đồng chí ' + name : '' }}</h2>
-          <p class="muted">Trợ lý AI nội bộ – tra cứu văn bản, hỗ trợ kỹ thuật, phân tích văn bản mới, soạn văn bản tham mưu. Mọi dữ liệu xử lý trong mạng nội bộ.</p>
-          <div class="suggest">
-            <button v-for="s in SUGGESTIONS" :key="s.q" class="sugg" @click="ask(s.q, s.mode)">
-              <span class="sugg-ico"><Icon :name="s.icon" :size="18" /></span>
-              <b>{{ s.title }}</b>
-              <span class="muted small">{{ s.q }}</span>
-            </button>
-          </div>
+          <template v-if="support">
+            <h2>Hỗ trợ kỹ thuật</h2>
+            <p class="muted">Mô tả sự cố: thiết bị hoặc phần mềm, biểu hiện, thông báo lỗi (nếu có), các thao tác đã thử. Trợ lý tìm trong
+              tài liệu kỹ thuật của đơn vị, phân tích nguyên nhân có thể, hướng dẫn từng bước và hỏi lại khi chưa đủ thông tin.</p>
+            <p class="muted small">Không gửi mã PIN, mật khẩu hoặc tệp khóa bí mật.</p>
+          </template>
+          <template v-else>
+            <h2>Xin chào{{ name ? ' đồng chí ' + name : '' }}</h2>
+            <p class="muted">Trợ lý AI nội bộ – tra cứu văn bản, hỗ trợ kỹ thuật, tóm tắt văn bản mới, soạn văn bản tham mưu. Mọi dữ liệu xử lý trong mạng nội bộ.</p>
+          </template>
           <div class="ext-strip">
             <span class="muted small">Tiện ích:</span>
             <router-link v-for="e in exts" :key="e.id" :to="e.path" class="ext-chip"><Icon :name="e.icon" :size="14" /> {{ e.name }}</router-link>
@@ -42,7 +43,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from '../auth'
 import { chat, newConv, openConv, send } from '../chat'
-import { SUGGESTIONS, visibleExtensions } from '../extensions'
+import { visibleExtensions } from '../extensions'
 import { toast } from '../ui'
 import ChatMessage from '../components/ChatMessage.vue'
 import Composer from '../components/Composer.vue'
@@ -53,6 +54,8 @@ defineEmits(['menu'])
 const route = useRoute(), router = useRouter()
 const box = ref(null), comp = ref(null), atBottom = ref(true)
 const name = computed(() => auth.user?.name || '')
+// Tiện ích Hỗ trợ kỹ thuật (/ho-tro): cuộc trò chuyện mới ở chế độ hỗ trợ kỹ thuật – tìm tài liệu kỹ thuật, hỏi lại khi chưa rõ
+const support = computed(() => chat.mode === 'ho_tro')
 const exts = computed(() => visibleExtensions().slice(0, 5))
 const title = computed(() => chat.convs.find((c) => c.id === chat.convId)?.title || (chat.messages.length ? 'Cuộc trò chuyện' : 'Cuộc trò chuyện mới'))
 
@@ -67,11 +70,12 @@ watch(() => [chat.messages.length, chat.messages[chat.messages.length - 1]?.cont
 
 async function load() {
   const id = route.params.id
+  if (route.meta.support) { newConv(); chat.mode = 'ho_tro'; comp.value?.focus(); return }
   try {
     if (id) { await openConv(id); scroll(true) } else if (chat.convId) router.replace('/c/' + chat.convId)
   } catch (e) { toast(e.message, 'err'); router.replace('/') }
 }
-watch(() => route.params.id, load)
+watch(() => route.fullPath, load)
 onMounted(load)
 
 function ask(text, att = [], mode) {

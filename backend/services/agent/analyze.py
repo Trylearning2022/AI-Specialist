@@ -95,10 +95,40 @@ def _clean_numbers(items: list[str], allowed: str, ctx: Ctx, where: str) -> list
     return keep
 
 
+def reuse(ctx: Ctx, src: dict):
+    """Chuyển kết quả tác vụ tóm tắt sang dạng các bước 1–3 của phân tích (đánh dấu các bước đó đã xong)."""
+    notes = [{"no": n["no"], "breadcrumb": n["breadcrumb"], "y_chinh": list(n.get("noi_dung", []))[:5],
+              "yeu_cau": list(n.get("yeu_cau", []))[:5]} for n in src.get("notes", [])]
+    # nội dung chính: lần lượt ý đầu của từng phần (văn bản nhiều phần không bị dồn vào phần đầu), tối đa 8 ý
+    pool, main = [list(n["y_chinh"]) for n in notes], []
+    while len(main) < 8 and any(pool):
+        for p in pool:
+            if p and len(main) < 8:
+                main.append(p.pop(0))
+    ctx.save_state(doc=src["doc"], stats=src.get("stats", {}), parts=src["parts"], deadlines=src.get("deadlines", []),
+                   assignments=src.get("assignments", []), refs=src.get("refs", []), notes=notes,
+                   summary={"tom_tat": "", "noi_dung_chinh": main})
+    for sid, msg in (("tiep_nhan", "Dùng lại văn bản đã chuyển đổi khi tóm tắt"),
+                     ("cau_truc", f"{len(src['parts'])} phần (từ bản tóm tắt)"),
+                     ("tom_tat", f"Dùng lại ghi chép {len(notes)} phần của bản tóm tắt")):
+        with ctx.step(sid) as h:
+            h.out(msg)
+    ctx.logline("Phân tích tiếp sau tóm tắt: dùng lại kết quả tác vụ " + str(ctx.input.get("tu_tom_tat")))
+
+
 def run(ctx: Ctx):
     ctx.plan(PLAN)
     inp = ctx.input
     st = ctx.state
+
+    # ---------------------------------------------------------------- 0. Phân tích tiếp sau tóm tắt (1.6.0)
+    # Dùng lại văn bản đã chuyển đổi, cấu trúc và ghi chép từng phần của tác vụ tóm tắt: không chuyển đổi/OCR,
+    # không đọc lại từng phần bằng mô hình – phần tốn thời gian nhất trên CPU.
+    if inp.get("tu_tom_tat") and not ctx.done("tom_tat"):
+        from .followup import summary_state
+        src = summary_state(inp["tu_tom_tat"], ctx.user)
+        if src:
+            reuse(ctx, src)
 
     # ---------------------------------------------------------------- 1. Tiếp nhận
     if not ctx.done("tiep_nhan"):

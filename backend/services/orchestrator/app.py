@@ -164,7 +164,8 @@ async def chat(req: ChatReq, user: UserCtx = Depends(current_user)):
     else:
         r = await route(question, req.mode, len(req.attachments))
         pipe = PIPELINES[r]
-    pre = None if (hit or clarified or req.mode != "tu_dong") else clarify.before_search(question, r, history)
+    # hỏi lại làm rõ: chế độ tự động và chế độ hỗ trợ kỹ thuật (tiện ích Hỗ trợ kỹ thuật, 1.6.0)
+    pre = None if (hit or clarified or req.mode not in ("tu_dong", "ho_tro")) else clarify.before_search(question, r, history)
 
     async def run():
         final, t0, first = None, time.perf_counter(), None

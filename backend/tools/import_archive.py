@@ -29,25 +29,17 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from aicommon.internal import ServiceError
-from aicommon.text import unaccent
+from services.ingest.batch import group_drafts, is_draft_name  # noqa: F401 – dùng chung với lô nạp trên giao diện
 from tools.seed import R1, ingest, wait, wait_approved
 
 EXT_MAC_DINH = {".docx", ".doc"}
 EXT_TAT_CA = EXT_MAC_DINH | {".pdf", ".odt", ".rtf", ".md", ".txt"}
-# [TINH CHỈNH] Tên tệp gợi ý bản nháp, bản trung gian (so khớp không dấu, chữ thường)
-DRAFT_NAME = re.compile(r"(nhap|draft|du[\s_.-]*thao|ban[\s_.-]*sua|sua[\s_.-]*(lai|doi)|chinh[\s_.-]*sua|"
-                        r"\bv[\s_.-]?\d+\b|\bver[\s_.-]?\d+|\(\d+\)|\bcopy\b|\bold\b|\bcu\b|\btam\b|\bbk\b|backup)")
-
-
-def is_draft_name(name: str) -> bool:
-    return bool(DRAFT_NAME.search(unaccent(Path(name).stem).lower()))
 
 
 def scan(root: Path, exts: set[str]) -> tuple[list[Path], list[tuple[Path, str]]]:
@@ -74,45 +66,6 @@ def folder_meta(root: Path, p: Path) -> dict:
     return {"co_quan_lien_quan": parts[0] if parts else "", "chu_de": " / ".join(parts[1:]),
             "thu_muc": "/".join(parts), "ten_tep": p.name,
             "ngay_sua_tep": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-
-
-def group_drafts(items: list[dict], threshold: float = 0.8) -> None:
-    """Đánh dấu bản nháp TRONG TỪNG THƯ MỤC. Mỗi item: {ten_tep, thu_muc, mh (MinHash), so_hieu, ngay_ban_hanh,
-    ngay_sua_tep, size}. Ghi item["ban_nhap"], item["ly_do_nhap"], item["ban_chinh"] (tên tệp bản chính)."""
-    by_dir: dict[str, list[dict]] = {}
-    for it in items:
-        it.setdefault("ban_nhap", False)
-        by_dir.setdefault(it["thu_muc"], []).append(it)
-    for group in by_dir.values():
-        parent = list(range(len(group)))
-
-        def find(i):
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        for i in range(len(group)):
-            for j in range(i + 1, len(group)):
-                if group[i]["mh"] is not None and group[j]["mh"] is not None \
-                        and group[i]["mh"].jaccard(group[j]["mh"]) >= threshold:
-                    parent[find(i)] = find(j)
-        clusters: dict[int, list[dict]] = {}
-        for i, it in enumerate(group):
-            clusters.setdefault(find(i), []).append(it)
-        for cl in clusters.values():
-            if len(cl) == 1:
-                # Kho của đơn vị thường chỉ lưu tệp dự thảo (chưa có số công văn) của văn bản đã gửi: tệp đứng riêng
-                # LUÔN là bản dùng làm tiền lệ, kể cả tên có "dự thảo", không có số hiệu
-                continue
-            # bản chính trong nhóm phiên bản: có số hiệu → sửa sau cùng → tên không kiểu nháp → dài hơn
-            main = max(cl, key=lambda x: (bool(x.get("so_hieu")), x.get("ngay_sua_tep") or "",
-                                          not is_draft_name(x["ten_tep"]), x.get("size", 0)))
-            for it in cl:
-                if it is not main:
-                    sim = it["mh"].jaccard(main["mh"])
-                    it.update(ban_nhap=True, ban_chinh=main["ten_tep"],
-                              ly_do_nhap=f"Phiên bản khác của “{main['ten_tep']}” (giống {round(sim * 100)}%)")
 
 
 def default_report() -> Path:

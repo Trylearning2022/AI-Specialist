@@ -65,11 +65,12 @@
       <!-- Tác vụ dài (phân tích, soạn thảo, tổng hợp): tiến trình trực tiếp -->
       <TaskCard v-if="m.data?.task" :task="m.data.task" />
 
-      <!-- Hỗ trợ kỹ thuật: chưa khắc phục được → tạo phiếu ngay trong trò chuyện -->
-      <div v-if="m.data?.support && !m.pending" class="support-bar">
+      <!-- Hỗ trợ kỹ thuật (1.6.0): hỏi kết quả, chưa khắc phục → mô tả thêm để trợ lý phân tích tiếp -->
+      <div v-if="m.data?.support && !m.pending && isLast" class="support-bar">
         <span class="muted small"><Icon name="wrench" :size="13" />
-          {{ m.data.support.doi_tuong ? 'Thiết bị/hệ thống: ' + m.data.support.doi_tuong + '. ' : '' }}Chưa khắc phục được?</span>
-        <button class="btn ghost sm" :disabled="m.ticket" @click="ticket"><Icon name="ticket" :size="14" /> {{ m.ticket ? 'Đã tạo phiếu ' + m.ticket : 'Tạo phiếu yêu cầu hỗ trợ' }}</button>
+          {{ m.data.support.doi_tuong ? 'Thiết bị/hệ thống: ' + m.data.support.doi_tuong + '. ' : '' }}Đồng chí đã khắc phục được chưa?</span>
+        <button class="btn ghost sm" :disabled="!!m.rated" @click="fixed"><Icon name="check" :size="14" /> Đã khắc phục</button>
+        <button class="btn ghost sm" @click="notFixed"><Icon name="help" :size="14" /> Chưa khắc phục – mô tả thêm</button>
       </div>
 
       <!-- Danh sách tài liệu -->
@@ -116,9 +117,8 @@
 
 <script setup>
 import { copyText } from '../clipboard'
-import { computed } from 'vue'
-import { api } from '../api'
-import { chat, interpret, rate, retry, showDoc, showSources } from '../chat'
+import { computed, nextTick } from 'vue'
+import { chat, interpret, prefill, rate, retry, showDoc, showSources } from '../chat'
 import { MODES } from '../extensions'
 import { render, vb, LOAI, STATUS } from '../md'
 import { promptBox, toast } from '../ui'
@@ -166,16 +166,13 @@ function onClick(e) {
   if (n) showSources(props.m.data?.sources, n)
 }
 const copy = async (t) => { toast((await copyText(t)) ? 'Đã sao chép.' : 'Không sao chép được – chọn và sao chép thủ công.') }
-async function ticket() {
-  const i = chat.messages.indexOf(props.m)
-  const q = [...chat.messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content || ''
-  const d = await promptBox('Tạo phiếu yêu cầu hỗ trợ kỹ thuật', {
-    message: 'Mô tả thêm vị trí, thời điểm, thông báo lỗi, các bước đã thử. Không ghi mã PIN, mật khẩu.',
-    value: `Sự cố: ${q}\nĐã thực hiện theo hướng dẫn của trợ lý nhưng chưa khắc phục được.`, ok: 'Gửi phiếu' })
-  if (!d) return
-  const t = await api.post('/support/tickets', { title: q.slice(0, 280) || 'Yêu cầu hỗ trợ kỹ thuật', description: d })
-  props.m.ticket = t.id
-  toast(`Đã tạo phiếu yêu cầu hỗ trợ số ${t.id}.`)
+const isLast = computed(() => chat.messages[chat.messages.length - 1] === props.m)
+async function fixed() { if (props.m.data?.message_id) await rate(props.m, 1, 'Đã khắc phục sự cố') }
+function notFixed() {
+  // giữ chế độ hỗ trợ kỹ thuật; lịch sử hội thoại giúp trợ lý phân tích tiếp từ các bước đã hướng dẫn
+  chat.mode = 'ho_tro'
+  prefill('Vẫn chưa khắc phục được. Kết quả sau khi làm theo hướng dẫn: ')
+  nextTick(() => document.querySelector('.composer-wrap textarea')?.focus())
 }
 async function bad() {
   const c = await promptBox('Câu trả lời chưa đúng ở điểm nào?', { message: 'Góp ý giúp cán bộ quản trị xác định nguyên nhân và khắc phục.', placeholder: 'Ví dụ: số liệu sai, thiếu nguồn, trích sai điều khoản…', required: false })
