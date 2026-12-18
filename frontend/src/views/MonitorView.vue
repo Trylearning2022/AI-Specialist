@@ -161,7 +161,7 @@ const RANGES = [{ h: 1, label: '1 giờ' }, { h: 24, label: '24 giờ' }, { h: 1
 const ROUTE = { tra_cuu: 'Tra cứu tài liệu', chinh_xac: 'Nguyên văn', ho_tro: 'Hỗ trợ kỹ thuật', tim_tai_lieu: 'Tìm tài liệu', chao_hoi: 'Trò chuyện',
   tong_hop: 'Tổng hợp', tom_tat: 'Tóm tắt', phan_tich: 'Phân tích', soan_thao: 'Soạn thảo', tac_tu: 'Nhiều bước', lam_ro: 'Hỏi lại', bao_ve: 'Chặn ATTT' }
 const SVC = { orchestrator: 'Điều phối', search: 'Tìm kiếm', exact: 'Văn bản chuẩn', ingest: 'Nạp dữ liệu', summary: 'Tổng hợp (cũ)',
-  support: 'Hỗ trợ', agent: 'Tác vụ dài', audit: 'Kiểm toán', gateway: 'Cổng API', 'mo-hinh': 'Máy chủ mô hình' }
+  agent: 'Tác vụ dài', audit: 'Kiểm toán', gateway: 'Cổng API', 'mo-hinh': 'Máy chủ mô hình' }
 const LEVELS = ['ERROR', 'WARNING', 'INFO']
 const tabs = [{ id: 'tong-quan', label: 'Tổng quan', icon: 'gauge' }, { id: 'nguoi-dung', label: 'Người dùng', icon: 'users' },
   { id: 'hieu-nang', label: 'Hiệu năng', icon: 'cpu' },

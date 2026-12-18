@@ -44,12 +44,18 @@ OUTLINE_SCHEMA = {"type": "object", "properties": {"phan": {"type": "array", "it
 DRAFT_NOTE = "DỰ THẢO – do trợ lý AI hỗ trợ soạn, cần cán bộ chuyên môn rà soát, hoàn chỉnh trước khi trình ký"
 
 
-def _sources(ctx: Ctx) -> list[dict]:
-    """Căn cứ: Luồng B (nguyên văn quy định) trước, Luồng A, rồi tài liệu người dùng chỉ định. Nhãn S1, S2…"""
+def _sources(ctx: Ctx, chinh: list[dict] | None = None) -> list[dict]:
+    """Căn cứ: văn bản cần xử lý (1.6.0) → Luồng B (nguyên văn quy định) → Luồng A → tiền lệ → tài liệu tham khảo người
+    dùng chỉ định. Nhãn S1, S2…"""
     inp = ctx.input
-    q = " ".join(x for x in (inp.get("chu_de", ""), inp.get("muc_dich", "")) if x)[:600]
+    q = " ".join(x for x in (inp.get("chu_de", ""), inp.get("muc_dich", ""), inp.get("yeu_cau_them", "")) if x)[:600]
     exact, search = SyncSvc(S.exact_url), SyncSvc(S.search_url)
     out: list[dict] = []
+    for c in chinh or []:
+        d = D.Doc("", c["title"], c["markdown"], {})
+        for _, p in D.rank(q + " " + c["trich_yeu"], D.passages(d, 450), k=4):
+            out.append({"nguon": "VB", "title": c["title"], "so_hieu": c["so_hieu"], "breadcrumb": p["breadcrumb"],
+                        "text": p["text"], "chinh": True})
     try:
         hits = exact.call("POST", "/search", ctx.user, json={"query": q, "limit": 4})["results"]
         for hh in hits[:3]:
@@ -110,6 +116,36 @@ def _fallback_outline(tpl: dict, sources: list[dict]) -> list[dict]:
     return out
 
 
+def primary_docs(ctx: Ctx) -> list[dict]:
+    """1.6.0 – Xử lý công văn: văn bản người dùng đưa vào để xử lý (công văn đến, văn bản về chủ đề cần trình bày).
+    Trả [{title, so_hieu, co_quan, trich_yeu, head, doc}] – head: phần đầu văn bản đưa vào chỉ thị (mô hình nắm nội dung)."""
+    out = []
+    for u in ctx.input.get("chinh") or []:
+        try:
+            d = D.load_upload(u["upload_id"], u["filename"], u["path"], "")
+        except Exception as e:
+            ctx.warn(f"Không đọc được tệp {u.get('filename')}: {e}")
+            continue
+        for w in d.warnings:
+            ctx.warn(w)
+        out.append({"title": d.title, "so_hieu": d.meta.get("so_hieu", ""), "co_quan": d.meta.get("co_quan_ban_hanh", ""),
+                    "trich_yeu": d.meta.get("trich_yeu") or d.title, "ngay": d.meta.get("ngay_ban_hanh", ""),
+                    "head": truncate_tokens(d.markdown, 900), "markdown": d.markdown})
+    return out
+
+
+def derive_topic(inp: dict, chinh: list[dict]) -> str:
+    """Chủ đề công văn: yêu cầu người dùng nêu; không có → theo trích yếu văn bản cần xử lý."""
+    if (inp.get("chu_de") or "").strip():
+        return inp["chu_de"].strip()
+    if (inp.get("yeu_cau_them") or "").strip():
+        return inp["yeu_cau_them"].strip()[:300]
+    if chinh:
+        ty = re.sub(r"^(V/v|Về việc)\s*", "", chinh[0]["trich_yeu"].strip(), flags=re.I)
+        return (f"trả lời {chinh[0]['so_hieu'] and 'Công văn số ' + chinh[0]['so_hieu'] + ' về ' or ''}{ty}")[:300]
+    return "nội dung công tác"
+
+
 def run(ctx: Ctx):
     if ctx.input.get("che_do") == "gop_y":
         # Công văn – hình thức tham gia ý kiến dự thảo: quy trình rà soát dự thảo theo khía cạnh (agent/gopy.py)
@@ -117,13 +153,24 @@ def run(ctx: Ctx):
         return gopy.run(ctx)
     ctx.plan(PLAN)
     inp, st = ctx.input, ctx.state
-    tpl = get_draft_template(inp.get("mau"))
+    tpl = get_draft_template(inp.get("mau"), inp.get("che_do", ""))
     if not tpl:
         raise ValueError(f"Không tìm thấy mẫu văn bản “{inp.get('mau')}” (skills/soan-*).")
+    if st.get("chu_de"):  # chủ đề rút ra từ văn bản cần xử lý (lưu ở bước căn cứ; dùng lại khi chạy tiếp sau xác nhận)
+        inp["chu_de"] = st["chu_de"]
+        inp["noi_nhan"] = inp.get("noi_nhan") or st.get("noi_nhan", "")
 
     if not ctx.done("can_cu"):
-        with ctx.step("can_cu", "Đang tìm căn cứ pháp lý, tài liệu liên quan…") as h:
-            src = _sources(ctx)
+        with ctx.step("can_cu", "Đang đọc văn bản cần xử lý, tìm căn cứ pháp lý, tài liệu liên quan…") as h:
+            chinh = primary_docs(ctx)
+            inp["chu_de"] = derive_topic(inp, chinh)
+            if chinh and not inp.get("noi_nhan") and chinh[0]["co_quan"]:
+                inp["noi_nhan"] = chinh[0]["co_quan"]  # trả lời cơ quan gửi văn bản đến
+            ctx.save_state(chu_de=inp["chu_de"], chinh=[{k: v for k, v in c.items() if k != "markdown"} for c in chinh],
+                           noi_nhan=inp.get("noi_nhan", ""))
+            if chinh and not (inp.get("chu_de_nguoi_dung") or ""):  # tiêu đề tác vụ theo chủ đề rút ra từ văn bản
+                ctx._save(title=f"Công văn: {inp['chu_de']}"[:300])
+            src = _sources(ctx, chinh)
             nb = sum(1 for s in src if s["nguon"] == "B")
             nd = sum(1 for s in src if s["nguon"] == "VBD")
             h.out(f"{len(src)} căn cứ ({nb} từ văn bản chuẩn" + (f", {nd} văn bản đơn vị đã ban hành" if nd else "") + ")")
@@ -144,7 +191,7 @@ def run(ctx: Ctx):
                 try:
                     out = ctx.llm_json([{"role": "system", "content": prompt("soan-dan-y") + "\n\n" + tpl["body"]
                                          + ("\n\n" + domain_context() if domain_context() else "")},
-                                        {"role": "user", "content": _brief(inp, tpl) + f"\n\nCÁC PHẦN CỦA MẪU:\n{sec_list}"
+                                        {"role": "user", "content": _brief(inp, tpl, st.get("chinh")) + f"\n\nCÁC PHẦN CỦA MẪU:\n{sec_list}"
                                                                     f"\n\nCĂN CỨ:\n{src_list or '(không có)'}"}],
                                        OUTLINE_SCHEMA, task="soan-dan-y", max_tokens=900)
                     labels = {s["label"] for s in sources}
@@ -195,7 +242,7 @@ def run(ctx: Ctx):
                 ys = "\n".join(f"- {y}" for y in sec.get("y", [])) or "(tự xác định theo hướng dẫn)"
                 try:
                     text = ctx.llm_text([{"role": "system", "content": sys_p},
-                                         {"role": "user", "content": _brief(inp, tpl) + f"\n\nPHẦN CẦN VIẾT: {sec['tieu_de']}\n"
+                                         {"role": "user", "content": _brief(inp, tpl, st.get("chinh")) + f"\n\nPHẦN CẦN VIẾT: {sec['tieu_de']}\n"
                                                                      f"HƯỚNG DẪN: {sec.get('huong_dan', '')}\nCÁC Ý CHÍNH:\n{ys}"
                                                                      f"\n\nNGUỒN:\n{src_block}\n\nNHẮC LẠI: viết phần “{sec['tieu_de']}”, "
                                                                      "ghi [n] sau mỗi ý lấy từ nguồn."}],
@@ -236,10 +283,15 @@ def run(ctx: Ctx):
                                       for s in sources], "mau": tpl["name"], "ten_loai": tpl["ten_loai"]})
 
 
-def _brief(inp: dict, tpl: dict) -> str:
-    return (f"LOẠI VĂN BẢN: {tpl['ten_loai']}\nCHỦ ĐỀ: {inp.get('chu_de', '')}\nMỤC ĐÍCH: {inp.get('muc_dich', '')}\n"
-            f"ĐƠN VỊ SOẠN: {inp.get('don_vi', '')}\nNƠI NHẬN: {inp.get('noi_nhan', '')}\n"
-            f"YÊU CẦU THÊM: {inp.get('yeu_cau_them', '') or 'không'}")
+def _brief(inp: dict, tpl: dict, chinh: list[dict] | None = None) -> str:
+    out = (f"LOẠI VĂN BẢN: {tpl['ten_loai']}\nCHỦ ĐỀ: {inp.get('chu_de', '')}\nMỤC ĐÍCH: {inp.get('muc_dich', '')}\n"
+           f"ĐƠN VỊ SOẠN: {inp.get('don_vi', '')}\nNƠI NHẬN: {inp.get('noi_nhan', '')}\n"
+           f"YÊU CẦU THÊM: {inp.get('yeu_cau_them', '') or 'không'}")
+    if chinh:  # 1.6.0: văn bản cần xử lý – mô hình nắm nội dung, yêu cầu của văn bản đến
+        out += "\n\nVĂN BẢN CẦN XỬ LÝ (công văn đến, tài liệu về chủ đề):\n" + "\n\n".join(
+            f"– {c['so_hieu'] + ' ' if c['so_hieu'] else ''}{c['trich_yeu']}"
+            + (f" ({c['co_quan']})" if c["co_quan"] else "") + f":\n{truncate_tokens(c['head'], 500)}" for c in chinh[:3])
+    return out
 
 
 def compose(inp: dict, tpl: dict, outline: list[dict], written: dict, sources: list[dict], user) -> tuple[str, str]:
@@ -265,7 +317,7 @@ def compose(inp: dict, tpl: dict, outline: list[dict], written: dict, sources: l
     refs = ["", "---", "## Phụ lục căn cứ (bản làm việc – không đưa vào văn bản ban hành)", ""] + [
         f"- [{s['label']}] " + (s["ref_md"] if s.get("ref_md") else f"{s['title']} › {s['breadcrumb']}"
                                  + (f" ({s['so_hieu']})" if s.get("so_hieu") else ""))
-        + {"B": " – văn bản chuẩn", "VB": " – tài liệu người dùng cung cấp",
+        + {"B": " – văn bản chuẩn", "VB": " – tài liệu người dùng cung cấp" if not s.get("chinh") else " – văn bản cần xử lý",
            "VBD": " – văn bản đơn vị đã ban hành (tiền lệ, không phải căn cứ pháp lý)"}.get(s["nguon"], " – tài liệu nội bộ")
         for s in sources]
     ban_can_cu = full + "\n".join(refs)

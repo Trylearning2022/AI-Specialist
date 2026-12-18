@@ -13,8 +13,11 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from aicommon.app import create_app
 from aicommon.audit import emit
+from aicommon.authz import legacy_perms
 from aicommon.config import get_settings
 from aicommon.security import UserCtx, sign_user
+
+from . import accounts as ACC
 
 log = logging.getLogger("gateway")
 S = get_settings()
@@ -26,7 +29,7 @@ if S.auth_mode == "dev" and not S.dev_auth_allowed:
 if S.auth_mode == "dev":
     log.warning("ĐANG CHẠY CHẾ ĐỘ ĐĂNG NHẬP THỬ NGHIỆM (AUTH_MODE=dev) – KHÔNG DÙNG CHO VẬN HÀNH")
 ROUTES = {"chat": S.orchestrator_url, "search": S.search_url, "exact": S.exact_url, "ingest": S.ingest_url,
-          "summary": S.summary_url, "support": S.support_url, "audit": S.audit_url,
+          "audit": S.audit_url,
           "agent": S.agent_url}
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "authorization",
        "x-user", "x-user-ts", "x-internal-sig", "x-service", "x-service-ts", "x-service-sig", "cookie"}
@@ -63,10 +66,11 @@ def authenticate(request: Request) -> UserCtx:
     if not token:
         raise HTTPException(401, "Chưa đăng nhập")
     if S.auth_mode == "dev":
-        u = dev_users().get(token.removeprefix("dev-"))
-        if not u:
+        name = token.removeprefix("dev-")
+        u = dev_users().get(name)
+        if not u and not ACC.known(name):
             raise HTTPException(401, "Tài khoản thử nghiệm không tồn tại")
-        return UserCtx(sub=f"dev:{token}", username=token.removeprefix("dev-"), **u)
+        return ACC.apply(UserCtx(sub=f"dev:{token}", username=name, **(u or {"roles": ["user"]})))
     global _jwks
     if _jwks is None:
         _jwks = jwt.PyJWKClient(S.oidc_jwks_url, cache_keys=True, lifespan=600)
@@ -78,7 +82,7 @@ def authenticate(request: Request) -> UserCtx:
         raise HTTPException(401, f"Phiên đăng nhập không hợp lệ: {e}") from e
     if claims.get("azp") not in S.oidc_allowed_azp.split(","):
         raise HTTPException(401, "Ứng dụng khách không được phép")
-    return _from_claims(claims)
+    return ACC.apply(_from_claims(claims))
 
 
 async def rate_limit(user: UserCtx, bucket: str, limit: int):
@@ -100,8 +104,38 @@ async def rate_limit(user: UserCtx, bucket: str, limit: int):
 # ---------------- API ----------------
 @app.get("/api/me")
 def me(user: UserCtx = Depends(authenticate)):
-    return {**user.model_dump(), "effective_clearance": user.effective_clearance,
-            "system_max_clearance": S.system_max_clearance}
+    return {**user.model_dump(), "perms": user.perms or legacy_perms(user.roles),
+            "effective_clearance": user.effective_clearance, "system_max_clearance": S.system_max_clearance}
+
+
+# Quản trị tài khoản, phòng ban, vai trò (1.6.0) – phục vụ tại gateway, khai báo TRƯỚC tuyến chuyển tiếp /api/{service}
+ACC.AUTH = authenticate
+app.include_router(ACC.router)
+
+# [TINH CHỈNH] Quyền chức năng cần có để gọi dịch vụ phía sau: (dịch vụ, phương thức, tiền tố đường dẫn) → quyền.
+# Quy tắc cụ thể hơn đặt trước. Kiểm tra chi tiết (loại tác vụ, danh mục nạp, độ mật) nằm ở từng dịch vụ.
+PERM_RULES = [
+    ("chat", "*", "", "tro_chuyen"),
+    ("exact", "*", "", "tro_chuyen"),
+    ("search", "*", "", "tro_chuyen"),
+    ("agent", "*", "quality", "giam_dinh"),
+    ("agent", "*", "queue", "giam_sat"),
+    ("ingest", "GET", "reports", "du_lieu_duyet"),
+    ("ingest", "POST", "jobs/", "du_lieu_duyet"),     # duyệt, từ chối, xử lý lại một tác vụ nạp
+    ("ingest", "POST", "jobs", "du_lieu_nap"),
+    ("ingest", "POST", "batches", "du_lieu_nap"),
+    ("ingest", "GET", "", "du_lieu_xem"),
+    ("audit", "*", "", "giam_sat"),
+]
+
+
+def check_perm(user: UserCtx, service: str, method: str, path: str):
+    p = path.lstrip("/")
+    for svc, m, pre, perm in PERM_RULES:
+        if svc == service and m in ("*", method) and p.startswith(pre):
+            if not user.can(perm):
+                raise HTTPException(403, "Tài khoản chưa được cấp quyền sử dụng chức năng này")
+            return
 
 
 @app.get("/api/config")
@@ -131,6 +165,7 @@ async def proxy(service: str, path: str, request: Request, user: UserCtx = Depen
         raise HTTPException(404, "Dịch vụ không tồn tại")
     if any(path.lstrip("/").startswith(p) for p in INTERNAL_ONLY.get(service, ())) or ".." in path:
         raise HTTPException(404, "Không tìm thấy")
+    check_perm(user, service, request.method, path)
     is_chat = service == "chat" and path == "chat"
     await rate_limit(user, "chat" if is_chat else "api",
                      S.rate_limit_chat_per_min if is_chat else S.rate_limit_per_min)

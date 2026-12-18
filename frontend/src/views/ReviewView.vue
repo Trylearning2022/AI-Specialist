@@ -20,7 +20,8 @@
         – tài liệu dài trên máy chủ CPU có thể mất vài phút. Có thể rời trang, tiến trình vẫn chạy nền.</p>
       <p v-if="job.error && job.status !== 'loi'" class="err">{{ job.error }}</p>
     </div>
-    <p v-if="job.meta?.de_xuat_luong === 'B'" class="note"><Icon name="scale" :size="14" /> Người nạp đề xuất đưa vào <b>kho văn bản chuẩn (Luồng B)</b> – duyệt hai cấp.</p>
+    <p v-if="job.meta?.de_xuat_luong === 'B'" class="note"><Icon name="scale" :size="14" /> Người nạp đề xuất đưa vào <b>kho văn bản chuẩn (Luồng B)</b>
+      – {{ cfg.duyet_2_buoc ? 'duyệt hai bước bởi hai cán bộ khác nhau' : 'duyệt một bước (đã tắt duyệt hai bước)' }}.</p>
     <div class="card">
       <h3>Thông tin mô tả</h3>
       <div class="form-grid">
@@ -48,10 +49,13 @@
     <div class="card row">
       <template v-if="editable">
         <button class="btn sec" @click="save">Lưu chỉnh sửa</button>
-        <button class="btn" :disabled="job.status === 'cho_duyet_cap_2'" @click="approve('A')">Duyệt – Luồng A (tài liệu tham khảo)</button>
-        <button class="btn" @click="approve('B')">{{ job.status === 'cho_duyet_cap_2' ? 'Duyệt cấp 2 – ghi vào kho chuẩn' : 'Duyệt cấp 1 – Luồng B (văn bản chuẩn)' }}</button>
+        <button class="btn" :disabled="job.status === 'cho_duyet_cap_2' && !cfg.quan_tri" @click="approve('A')">Duyệt – Luồng A (tài liệu tham khảo)</button>
+        <button class="btn" :disabled="selfL2" :title="selfL2 ? 'Duyệt cấp 2 phải do cán bộ khác thực hiện' : ''" @click="approve('B')">{{ bLabel }}</button>
+        <button v-if="cfg.quan_tri && cfg.duyet_2_buoc && job.status === 'cho_duyet'" class="btn sec" title="Quản trị hệ thống: gộp duyệt cấp 1 và cấp 2"
+          @click="approve('B', true)"><Icon name="shield" :size="14" /> Duyệt hoàn tất (quản trị)</button>
         <button class="btn danger" @click="reject">Từ chối</button>
       </template>
+      <span v-if="selfL2" class="muted small">Đồng chí đã duyệt cấp 1 – cần cán bộ kiểm duyệt khác duyệt cấp 2.</span>
       <button v-if="['loi', 'tu_choi'].includes(job.status)" class="btn sec" @click="retry">Xử lý lại</button>
       <span v-if="msg" :class="err ? 'err' : 'ok'">{{ msg }}</span>
     </div>
@@ -62,6 +66,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
+import { auth } from '../auth'
 import { render, DO_MAT, LOAI, STATUS, fmtDate } from '../md'
 import { promptBox } from '../ui'
 import Icon from '../components/Icon.vue'
@@ -70,8 +75,17 @@ import PageHeader from '../components/PageHeader.vue'
 const route = useRoute()
 const job = ref(null), md = ref(''), meta = ref({}), donVi = ref(''), msg = ref(''), err = ref(false)
 const editable = computed(() => ['cho_duyet', 'cho_duyet_cap_2'].includes(job.value?.status))
+// Quy trình duyệt hiện hành (Quản trị › Cấu hình hệ thống): duyệt hai bước bật/tắt; quản trị hệ thống duyệt mọi bước
+const cfg = ref({ duyet_2_buoc: true, quan_tri: false })
+const selfL2 = computed(() => job.value?.status === 'cho_duyet_cap_2' && cfg.value.duyet_2_buoc && !cfg.value.quan_tri
+  && (job.value.approvals || []).some((a) => a.user === auth.user?.username))
+const bLabel = computed(() => job.value?.status === 'cho_duyet_cap_2' ? 'Duyệt cấp 2 – ghi vào kho chuẩn'
+  : cfg.value.duyet_2_buoc ? 'Duyệt cấp 1 – Luồng B (văn bản chuẩn)' : 'Duyệt – Luồng B (ghi vào kho văn bản chuẩn)')
 
-onMounted(async () => { await load(); if (job.value?.status === 'dang_duyet') watchApproval() })
+onMounted(async () => {
+  cfg.value = await api.get('/ingest/review-config').catch(() => cfg.value)
+  await load(); if (job.value?.status === 'dang_duyet') watchApproval()
+})
 async function load() {
   job.value = await api.get('/ingest/jobs/' + route.params.id)
   md.value = job.value.markdown
@@ -99,12 +113,13 @@ function watchApproval() {
     else if (j.error) { err.value = true; msg.value = j.error }
   }, 2000)
 }
-async function approve(track) {
+async function approve(track, hoan_tat = false) {
+  const l1 = track === 'B' && job.value.status === 'cho_duyet' && cfg.value.duyet_2_buoc && !hoan_tat
   await run(async () => {
     await api.put('/ingest/jobs/' + job.value.id, { markdown: md.value, meta: metaOut() })
-    const j = await api.post(`/ingest/jobs/${job.value.id}/approve`, { track })
+    const j = await api.post(`/ingest/jobs/${job.value.id}/approve`, { track, hoan_tat })
     if (j.status === 'dang_duyet') watchApproval()
-  }, track === 'B' && job.value.status === 'cho_duyet' ? 'Đã ghi nhận duyệt cấp 1.' : 'Đã tiếp nhận duyệt – đang ghi vào kho…')
+  }, l1 ? 'Đã ghi nhận duyệt cấp 1.' : 'Đã tiếp nhận duyệt – đang ghi vào kho…')
 }
 async function reject() {
   const ly_do = await promptBox('Lý do từ chối', { placeholder: 'Nêu rõ lý do để người nạp tài liệu khắc phục…', ok: 'Từ chối' })

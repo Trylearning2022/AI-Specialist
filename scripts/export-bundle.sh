@@ -20,7 +20,23 @@ LO_CLI=${INSTALL_LIBREOFFICE:-1}
 # Thẻ ảnh luôn lấy theo .env.example của bản đang đóng gói: .env trên máy tải có thể còn từ lần đóng gói trước
 # (thẻ phiên bản cũ) – khi đó ảnh mới bị gắn thẻ cũ, máy chủ sau nâng cấp không tìm thấy ảnh bản mới.
 # Biến môi trường của shell được Docker Compose ưu tiên hơn .env.
-export IMG_APP=$(awk -F= '/^IMG_APP=/{print $2}' .env.example) IMG_PORTAL=$(awk -F= '/^IMG_PORTAL=/{print $2}' .env.example)
+# Bỏ \r (tệp lưu kiểu Windows CRLF) và ngoặc kép: Docker từ chối thẻ "ai-local/backend:1.7.0\r".
+img_tag() { awk -F= -v k="$1" '$1 == k {print $2; exit}' .env.example | tr -d "\r\"'"; }
+export IMG_APP=$(img_tag IMG_APP) IMG_PORTAL=$(img_tag IMG_PORTAL)
+for t in "$IMG_APP" "$IMG_PORTAL"; do
+  [[ $t =~ ^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || {
+    echo "LỖI: thẻ ảnh không hợp lệ trong .env.example: '$t' (kiểm tra IMG_APP/IMG_PORTAL)" >&2; exit 1; }
+done
+# Tệp chạy trên máy chủ Linux phải xuống dòng kiểu LF: script .sh có CRLF báo lỗi "$'\r': command not found"
+CRLF=$( { git ls-files -co --exclude-standard 2>/dev/null || find . -type f; } \
+  | grep -E '(\.sh|\.ya?ml|\.conf|(^|/)Dockerfile|^\.env\.example)$' | grep -Ev '^(bundle[^/]*|documents|node_modules)/' \
+  | while IFS= read -r f; do [ -f "$f" ] && ! tr -d '\r' < "$f" | cmp -s - "$f" && echo "$f"; done || true)
+if [ -n "$CRLF" ]; then
+  echo "LỖI: các tệp sau xuống dòng kiểu Windows (CRLF), cần chuyển sang LF trước khi đóng gói:" >&2
+  echo "$CRLF" | sed 's/^/   /' >&2
+  echo "Sửa: sed -i 's/\r\$//' <tệp>   (hoặc trong VS Code: góc dưới phải chọn CRLF → LF rồi lưu)" >&2
+  exit 1
+fi
 echo "== Phiên bản đóng gói: ${IMG_APP##*:}"
 
 echo "== Xây dựng ảnh của hệ thống"
@@ -61,8 +77,17 @@ for img in $IMAGES "$IMG_APP" "$IMG_PORTAL"; do
 done
 
 echo "== Gói Python (để xây dựng lại ảnh trong mạng nội bộ khi cần)"
-pip download -r backend/requirements.txt -d "$OUT/wheels" --only-binary=:all: \
-  --platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64 --python-version 3.12 --implementation cp -q
+# Tải bên trong container dùng đúng ảnh Python của backend/Dockerfile: gói luôn khớp Linux/Python của ảnh,
+# dù máy tải chạy WSL, Git Bash hay Linux. (pip download --platform trên Windows vẫn xét điều kiện
+# sys_platform == "win32" theo máy tải → đòi pywin32 bản Linux, không tồn tại.) Không gắn thư mục (-v) để
+# tránh lỗi đổi đường dẫn của Git Bash: requirements vào qua stdin, gói ra qua luồng tar.
+PY_IMG=$(awk '/^FROM /{print $2; exit}' backend/Dockerfile | tr -d '\r')
+rm -rf "$OUT/wheels"; mkdir -p "$OUT/wheels"
+docker run --rm -i -e PIP_DISABLE_PIP_VERSION_CHECK=1 --entrypoint sh "$PY_IMG" -c \
+  'cat > /tmp/req.txt && pip download -r /tmp/req.txt -d /tmp/wheels --only-binary=:all: -q >&2 && tar -C /tmp/wheels -cf - .' \
+  < backend/requirements.txt | tar -xf - -C "$OUT/wheels"
+[ -n "$(ls -A "$OUT/wheels")" ] || { echo "LỖI: không tải được gói Python" >&2; exit 1; }
+echo "   $(ls "$OUT/wheels" | wc -l) gói (ảnh $PY_IMG)"
 
 if [ -n "${UBUNTU_CODENAME:-}" ]; then
   echo "== Bộ cài Docker Engine cho Ubuntu $UBUNTU_CODENAME (máy chủ không Internet)"
@@ -75,7 +100,7 @@ mkdir -p "$OUT/source"
 # commit cuối, các thay đổi chưa commit (file mới như prepare-host.sh, upgrade.sh...) sẽ bị bỏ sót.
 # Danh sách chặn cứng: tài liệu nội bộ, bí mật, khóa, mô hình, bản sao lưu, môi trường ảo.
 LIST="$(mktemp)"; trap 'rm -f "$LIST"' EXIT
-deny_re='^(documents|bundle|models|out-models|llama\.cpp|backups|\.venv[^/]*|\.test-run[^/]*|\.git)(/|$)|(^|/)(node_modules|__pycache__|\.pytest_cache|\.ruff_cache)(/|$)|^config/pki/[^/]*\.(crt|key|csr|srl|cnf|pem|p12|pfx)$|^config/prometheus/llm_key$|^frontend/dist(/|$)|^backend/wheels/[^.]'
+deny_re='^(documents|bundle[^/]*|models|out-models|llama\.cpp|backups|\.venv[^/]*|\.test-run[^/]*|\.git)(/|$)|(^|/)(node_modules|__pycache__|\.pytest_cache|\.ruff_cache)(/|$)|^config/pki/[^/]*\.(crt|key|csr|srl|cnf|pem|p12|pfx)$|^config/prometheus/llm_key$|^frontend/dist(/|$)|^backend/wheels/[^.]'
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   # File đã theo dõi + file mới chưa bị .gitignore loại; bỏ file đã xóa khỏi đĩa
   git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do

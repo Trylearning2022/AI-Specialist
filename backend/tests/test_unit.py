@@ -351,9 +351,20 @@ def test_gopy_positions_terms_definitions_and_compose(monkeypatch):
         i1, i2, i3 = sach.index("## 1. Căn cứ"), sach.index("## 2. Nội dung tham gia ý kiến"), sach.index("## 3. Đề xuất, kiến nghị")
         assert i1 < i2 < i3
         assert "Thực hiện đề nghị của Bộ Tư pháp tại Công văn số 12/CV-BTP ngày 02/11/2026" in sach
-        assert "2.1. Ý kiến chung" in sach and "2.2. Về thuật ngữ chuyên môn" in sach
+        assert "2.1. Ý kiến chung" in sach and "2.2. Ý kiến cụ thể" in sach
         assert t[1]["nhan_xet"] not in sach  # ý kiến bị bỏ chọn không đưa vào
-        assert "BẢNG TỔNG HỢP ĐỀ XUẤT CHỈNH SỬA" in sach and "Kính gửi: Bộ Tư pháp" in sach
+        assert "BẢNG TỔNG HỢP ĐỀ XUẤT CHỈNH SỬA" not in sach and "Kính gửi: Bộ Tư pháp" in sach
+        # 1.6.0: đề nghị sửa trực tiếp – câu dự thảo đã thay thuật ngữ đúng, kèm lý do
+        assert t[0]["kieu"] == "sua" and t[0]["du_thao"] in sach and "- Đề nghị sửa thành: “" in sach and "- Lý do:" in sach
+        good = next(r["dung"] for r in cfg["thuat_ngu"] if r.get("tranh") and any(x.lower() in t[0]["du_thao"].lower() for x in r["tranh"]))
+        assert good.split(" / ")[0] in t[0]["de_nghi_sua"]
+        # thứ tự theo dự thảo: phần căn cứ → Điều 2 → khoản 1 Điều 5 → điểm a khoản 2 Điều 5
+        ks = [G._order_key({"vi_tri": v}) for v in ("Phần căn cứ", "Khoản 1 Điều 2", "Khoản 1 Điều 5", "Điểm a khoản 2 Điều 5")]
+        assert ks == sorted(ks)
+        b = G._item_block(1, {"vi_tri": "Khoản 1 Điều 5", "kieu": "bo", "du_thao": "X", "nhan_xet": "Trùng Điều 3"})
+        assert b == ["**(1) Tại khoản 1 Điều 5:**", "- Dự thảo quy định: “X”.", "- Đề nghị bỏ nội dung này.", "- Lý do: Trùng Điều 3."]
+        assert G.excerpt("Bộ Công an **kiểm tra** hệ thống.", "Bộ Công an kiểm tra") == "Bộ Công an kiểm tra"
+        assert G.excerpt("Câu một. Câu hai.", "câu bịa không có") == "Câu một."
         # không có kiến nghị → bỏ hẳn mục 3
         sach2, _ = G.compose({"don_vi": "Đơn vị A"}, sk, cfg, "dự thảo X", {}, {**final, "kien_nghi": []}, [], [])
         assert "## 3." not in sach2 and "Đơn vị A đã nghiên cứu dự thảo X" in sach2

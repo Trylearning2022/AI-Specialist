@@ -58,7 +58,9 @@ def draft_templates() -> list[dict]:
     return out
 
 
-def get_draft_template(name: str) -> dict | None:
+def get_draft_template(name: str, che_do: str = "") -> dict | None:
+    """Mẫu văn bản. che_do: hình thức (công văn: tra_loi – gửi đi theo chủ đề; gop_y) – mẫu có thể khai báo dàn ý,
+    trích yếu riêng cho hình thức: dan_y_<che_do>, trich_yeu_mau_<che_do>."""
     s = next((x for x in list_skills() if x["meta"].get("loai") == "soan_thao" and x["name"] == name), None)
     if not s:
         return None
@@ -67,7 +69,9 @@ def get_draft_template(name: str) -> dict | None:
         the_thuc = read_md(Path(s["dir"]) / s["meta"]["the_thuc"])
     return {"name": s["name"], "ten_loai": s["meta"].get("ten_loai", s["name"]), "body": s["body"],
             "dan_y": [{"tieu_de": d.get("tieu_de", ""), "huong_dan": d.get("huong_dan", ""),
-                       "can_cu": bool(d.get("can_cu", True))} for d in s["meta"].get("dan_y") or []],
-            "the_thuc": the_thuc, "trich_yeu_mau": s["meta"].get("trich_yeu_mau", ""),
+                       "can_cu": bool(d.get("can_cu", True))}
+                      for d in s["meta"].get(f"dan_y_{che_do}") or s["meta"].get("dan_y") or []],
+            "the_thuc": the_thuc,
+            "trich_yeu_mau": s["meta"].get(f"trich_yeu_mau_{che_do}") or s["meta"].get("trich_yeu_mau", ""),
             "che_do": [str(c.get("id")) for c in s["meta"].get("che_do") or [] if isinstance(c, dict)],
             "gop_y": isinstance(s["meta"].get("gop_y"), dict)}

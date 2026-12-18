@@ -8,9 +8,15 @@ the_thuc: the-thuc.md
 #   tra_loi : soạn theo dàn ý dưới đây (căn cứ → nội dung → đề xuất, kiến nghị)
 #   gop_y   : tham gia ý kiến dự thảo – tải dự thảo lên, rà soát theo khía cạnh (cấu hình gop_y bên dưới)
 che_do:
-  - {id: tra_loi, ten: "Trả lời, đề nghị", mo_ta: "Soạn theo chủ đề; hệ thống tìm căn cứ, lập dàn ý để duyệt"}
-  - {id: gop_y, ten: "Tham gia ý kiến dự thảo", mo_ta: "Tải dự thảo (và công văn đề nghị); rà soát thuật ngữ, căn cứ pháp lý, nhiệm vụ của ngành, kỹ thuật bảo mật – ký số – xác thực; duyệt từng ý kiến"}
+  - {id: tra_loi, ten: "Công văn gửi đi theo chủ đề", mo_ta: "Trả lời, đề nghị, đề xuất, thông báo về một chủ đề: nạp văn bản cần xử lý (công văn đến, tài liệu về chủ đề); hệ thống nắm nội dung, tìm căn cứ, quan điểm đơn vị, lập dàn ý để duyệt rồi viết"}
+  - {id: gop_y, ten: "Tham gia ý kiến dự thảo", mo_ta: "Nạp một hoặc nhiều dự thảo (kèm công văn đề nghị nếu có); đề nghị sửa trực tiếp từng nội dung kèm lý do theo luật và quan điểm của đơn vị; duyệt từng ý kiến"}
 trich_yeu_mau: "V/v tham gia ý kiến {chu_de}"
+trich_yeu_mau_tra_loi: "V/v {chu_de}"
+# Dàn ý hình thức "Công văn gửi đi theo chủ đề" (1.6.0)
+dan_y_tra_loi:
+  - {tieu_de: "1. Căn cứ, tình hình", huong_dan: "Nêu văn bản cần xử lý (cơ quan, số hiệu, ngày, trích yếu) hoặc lý do ban hành công văn; tình hình, kết quả liên quan có trong nguồn. Ngắn gọn, 1–2 đoạn."}
+  - {tieu_de: "2. Nội dung", huong_dan: "Nội dung chính đơn vị trả lời, đề xuất, đề nghị hoặc thông báo – theo từng vấn đề văn bản đến nêu (nếu có); mỗi ý dựa trên quy định, quan điểm đơn vị đã nêu, số liệu trong nguồn."}
+  - {tieu_de: "3. Đề nghị, kiến nghị", huong_dan: "Đề nghị cơ quan nhận thực hiện, phối hợp, cho ý kiến; thời hạn nếu có. Không có thì bỏ phần này.", can_cu: false}
 # Kết cấu: 1. Căn cứ (văn bản đề nghị tham gia ý kiến) → 2. Nội dung tham gia ý kiến → 3. Đề xuất, kiến nghị (nếu có)
 dan_y:
   - {tieu_de: "1. Căn cứ", huong_dan: "Nêu văn bản đơn vị cần tham gia ý kiến hoặc trả lời: cơ quan đề nghị, số hiệu, ngày, trích yếu; tên dự thảo. Câu dẫn: \"… [đơn vị] đã nghiên cứu và tham gia ý kiến như sau:\"."}

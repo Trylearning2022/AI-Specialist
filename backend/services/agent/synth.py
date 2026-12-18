@@ -14,7 +14,7 @@ hệ thống đề xuất bố cục từ yêu cầu và các tài liệu.
                                                                 từ kho văn bản tham mưu – chỉ học cách viết)
     6 kiem_chung Kiểm chứng, phụ lục              chương trình  (số liệu có nguồn; nguồn chưa dùng; bảng số liệu, danh mục nguồn)
 
-Dùng lại của summary-svc (services/summary/core.py): lọc số liệu, tính bảng, kiểm chứng.
+Lõi tính bảng số liệu, kiểm chứng: report_core.py (trước 1.6.0 dùng chung với summary-svc, nay đã gỡ).
 """
 import logging
 import re
@@ -23,7 +23,7 @@ from aicommon.llm import LLMError
 from aicommon.resources import domain_context, get_skill, prompt, skill_template
 from aicommon.text import estimate_tokens, numbers, truncate_tokens
 
-from services.summary.core import _num, check_report, compute_table
+from .report_core import _num, check_report, compute_table
 
 from . import docs as D
 from . import report_tpl as RT
@@ -126,23 +126,36 @@ def run(ctx: Ctx):
             outline = RT.outline_text(tpl)
             sys_p = prompt("tong-hop-chat-loc") + _skill_text(skill) + (f"\n\nYÊU CẦU CỦA NGƯỜI LẬP BÁO CÁO: {yeu_cau}" if yeu_cau else "") \
                 + f"\n\nCÁC MỤC CỦA MẪU BÁO CÁO:\n{outline}"
-            for k, d in enumerate(docs):
-                if d["label"] in picks:
-                    continue
+            # 1.6.0 – tăng tốc: mọi phần của mọi tài liệu chưa xong được gọi mô hình SONG SONG (AGENT_LLM_CONCURRENCY);
+            # tài liệu nào đủ các phần thì xử lý, lưu ngay (chạy lại tiếp từ tài liệu chưa xong)
+            todo = [d for d in docs if d["label"] not in picks]
+            jobs = [(d, i, part) for d in todo for i, part in enumerate(_parts(d["body"]))]
+            need = {d["label"]: sum(1 for j in jobs if j[0] is d) for d in todo}
+            raw: dict[str, dict[int, dict]] = {d["label"]: {} for d in todo}
+
+            def pick(job):  # luồng phụ: chỉ gọi mô hình
+                d, i, part = job
+                try:
+                    return ctx.llm_json([{"role": "system", "content": sys_p},
+                                         {"role": "user", "content": f"TÀI LIỆU [{d['label']}] {d.get('so_hieu', '')} – {d['ten']}:\n{part}"}],
+                                        PICK_SCHEMA, task="tong-hop-chat-loc", max_tokens=1400)
+                except LLMError as e:
+                    ctx.warn(f"[{d['label']}] Không chắt lọc được phần {i + 1} ({e}).")
+                    return {}
+
+            def collect(_k, job, out):  # luồng chính
+                d, i, _ = job
+                raw[d["label"]][i] = out or {}
+                n_done = sum(len(v) for v in raw.values())
+                h.sub(n_done, len(jobs), f"Đã chắt lọc {n_done}/{len(jobs)} phần của {len(todo)} tài liệu")
+                if len(raw[d["label"]]) < need[d["label"]]:
+                    return
                 have = numbers(d["body"])
                 got: dict[str, list[str]] = {}
                 rr = []
-                ps = _parts(d["body"])
-                for i, part in enumerate(ps):
-                    h.sub(k + 1, len(docs), f"{d['label']}: {d['ten'][:80]} – phần {i + 1}/{len(ps)}")
-                    try:
-                        out = ctx.llm_json([{"role": "system", "content": sys_p},
-                                            {"role": "user", "content": f"TÀI LIỆU [{d['label']}] {d.get('so_hieu', '')} – {d['ten']}:\n{part}"}],
-                                           PICK_SCHEMA, task="tong-hop-chat-loc", max_tokens=1400)
-                    except LLMError as e:
-                        ctx.warn(f"[{d['label']}] Không chắt lọc được phần {i + 1} ({e}).")
-                        continue
-                    for m in out.get("muc", []):
+                for i2 in sorted(raw[d["label"]]):
+                    o = raw[d["label"]][i2]
+                    for m in o.get("muc", []):
                         ma = str(m.get("ma", "")).strip().upper()
                         if ma not in codes:
                             continue
@@ -154,7 +167,7 @@ def run(ctx: Ctx):
                                 warns.append(f"[{d['label']}] Loại ý có số liệu không có trong tài liệu: {y[:120]}")
                                 continue
                             got.setdefault(ma, []).append(y)
-                    for r in out.get("so_lieu", []):
+                    for r in o.get("so_lieu", []):
                         val = _num(r.get("gia_tri", ""))
                         if val is None:
                             continue
@@ -166,6 +179,8 @@ def run(ctx: Ctx):
                 picks[d["label"]] = {ma: list(dict.fromkeys(v)) for ma, v in got.items()}
                 rows[d["label"]] = rr
                 ctx.save_state(picks=picks, rows=rows)
+
+            ctx.llm_map(jobs, pick, collect)
             for w in warns[:30]:
                 ctx.warn(w)
             n_y = sum(len(v) for p in picks.values() for v in p.values())
@@ -185,16 +200,11 @@ def run(ctx: Ctx):
             style = _style_block(ctx, title, yeu_cau)
             sys_p = prompt("tong-hop-viet-muc") + _skill_text(skill) + (f"\n\n{domain_context()}" if domain_context() else "") \
                 + (f"\n\n{style}" if style else "")
-            for i, m in enumerate(leaves):
-                if m["ma"] in bodies:
-                    continue
-                h.sub(i + 1, len(leaves), f"Đang viết mục {m['tieu_de'][:90]}")
+            def write(m):  # luồng phụ: viết một mục (các mục độc lập – viết song song)
                 ys = [(d["label"], y) for d in docs for y in st["picks"].get(d["label"], {}).get(m["ma"], [])][:ITEMS_PER_SECTION]
                 is_num = bool(re.search(r"số liệu|thống kê|chỉ tiêu", m["tieu_de"], re.I))
                 if not ys and not (is_num and table):
-                    bodies[m["ma"]] = "_Các tài liệu đầu vào không có nội dung cho mục này._"
-                    ctx.save_state(bodies=bodies)
-                    continue
+                    return "_Các tài liệu đầu vào không có nội dung cho mục này._"
                 src = "\n".join(f"- [{lb}] {y}" for lb, y in ys)
                 user = (f"BÁO CÁO: {title}\n" + (f"YÊU CẦU: {yeu_cau}\n" if yeu_cau else "")
                         + "".join(f"{k}: {v}\n" for k, v in params.items())
@@ -209,8 +219,14 @@ def run(ctx: Ctx):
                     text = src
                 text = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", text.strip())
                 text = re.sub(r"^\s*#+\s*[^\n]*\n+", "", text) if text.lstrip().startswith("#") else text  # bỏ tiêu đề mô hình tự thêm
-                bodies[m["ma"]] = text.strip()
+                return text.strip()
+
+            def keep(_i, m, text):  # luồng chính: lưu từng mục – chạy lại tiếp từ mục chưa viết
+                bodies[m["ma"]] = text
                 ctx.save_state(bodies=bodies)
+                h.sub(len(bodies), len(leaves), f"Đã viết {len(bodies)}/{len(leaves)} mục")
+
+            ctx.llm_map([m for m in leaves if m["ma"] not in bodies], write, keep)
             h.out(f"{len(leaves)} mục")
             ctx.save_state(bodies=bodies)
 

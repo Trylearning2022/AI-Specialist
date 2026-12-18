@@ -23,8 +23,6 @@ orchestrator (hoặc `run_stack.py`) để áp dụng. Mỗi lần sửa nên ch
 | `phan-tich-nhan-dinh.md` | Phân tích văn bản – bước nhận định (1.5.0) | Lập luận theo luật [L] và tiền lệ [T], nhận định chung, vấn đề trọng tâm, đề xuất | Nhận định chung chung, đề xuất không sát thực tế, không dẫn tiền lệ |
 | `the-tri-thuc.md` | Thẻ tri thức kho văn bản tham mưu (1.5.0, chạy nền) | Trích vấn đề, quan điểm, kiến nghị của đơn vị kèm câu trích nguyên văn | Thẻ lấy nhầm ý của văn bản khác được trích lại, ý quá chung chung |
 | `trich-xuat-metadata.md` | Nạp dữ liệu | Trích tên, số hiệu, loại, ngày ban hành | Thông tin mô tả trích sai |
-| `ho-tro-chon-nhanh.md` | Cây xử lý sự cố | Ánh xạ câu trả lời tự do vào lựa chọn | Người dùng gõ tự do bị hiểu sai |
-| `de-xuat-tri-thuc.md` | Phiếu hỗ trợ đã đóng | Soạn đề xuất bổ sung tri thức | — |
 | `chao-hoi.md` | (dự phòng) | Câu chào hiện dùng khuôn mẫu cố định trong mã | — |
 
 Nguyên tắc khi sửa chỉ thị cho mô hình nhỏ (4B–9B) chạy CPU:

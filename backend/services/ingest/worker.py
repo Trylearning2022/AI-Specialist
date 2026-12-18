@@ -70,6 +70,17 @@ def process_job(job_id: str):
                          + (" (chữ M trong khối Nơi nhận)" if form.get("do_mat") else "")
                          + f" – độ mật đã được nâng từ “{DO_MAT.get(meta['do_mat'])}” lên “{DO_MAT.get(found)}”.")
             meta["do_mat"] = found
+            # tệp gốc chuyển sang thư mục kho Mật (1.6.0)
+            try:
+                if path and found >= 1 and "/mat/" not in path.replace("\\", "/"):
+                    dst = Path(S.data_dir) / "mat" / "originals" / Path(path).name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).replace(dst)
+                    path = str(dst)
+                    with session() as s2:
+                        s2.get(Job, job_id).original_path = path
+            except OSError as e:
+                log.warning("Không chuyển được tệp gốc %s sang kho Mật: %s", job_id, e)
         q = quality(md, ocr, warns)
         q["thong_ke"] = stats
         # phát hiện gần trùng với tài liệu đã có

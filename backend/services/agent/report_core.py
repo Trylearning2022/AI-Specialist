@@ -1,4 +1,4 @@
-"""Lõi tổng hợp báo cáo từ nhiều văn bản – dùng chung cho summary-svc và tác vụ "Tổng hợp báo cáo" của agent-svc.
+"""Lõi tổng hợp báo cáo từ nhiều văn bản – tác vụ "Tổng hợp báo cáo" (agent/synth.py); summary-svc đã gỡ ở bản 1.6.0.
 
     Map    : mỗi văn bản (chia phần ≤ MAP_BUDGET token) → ý chính + số liệu (JSON)
     Lọc    : chỉ giữ số liệu THỰC SỰ có trong văn bản; loại ý chính chứa số không có trong văn bản

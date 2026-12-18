@@ -4,9 +4,10 @@ Kết cấu công văn (theo yêu cầu nghiệp vụ, cấu hình tại skills/
     1. Căn cứ                     văn bản đề nghị tham gia ý kiến (cơ quan, số hiệu, ngày) + tên dự thảo – CHƯƠNG TRÌNH ghép
     2. Nội dung tham gia ý kiến   ý kiến chung + ý kiến cụ thể theo từng khía cạnh:
                                     thuật ngữ chuyên môn · căn cứ pháp lý · nhiệm vụ của ngành · kỹ thuật (bảo mật, ký số, xác thực)
-                                  mỗi ý: vị trí (điều, khoản) → nhận xét → đề nghị sửa thành → căn cứ
+                                  1.6.0: theo thứ tự điều, khoản; mỗi ý: câu chữ dự thảo → đề nghị sửa TRỰC TIẾP (câu thay thế
+                                  viết sẵn) → lý do (phân tích theo quy định [Q], tiền lệ của đơn vị [T], văn phong đơn vị)
     3. Đề xuất, kiến nghị         chỉ khi có (bỏ nếu không có)
-    Phụ lục                       bảng tổng hợp đề xuất chỉnh sửa (vị trí | dự thảo | đề nghị sửa | lý do, căn cứ)
+    (1.6.0: bỏ phụ lục bảng đề xuất chỉnh sửa – trùng nội dung mục 2)
 
 Các bước:
     tiep_nhan   Tiếp nhận dự thảo, văn bản đề nghị     chương trình  chuẩn hóa cấu trúc Điều/Khoản, trích số hiệu, ngày, cơ quan
@@ -17,7 +18,7 @@ Các bước:
     ky_thuat    Rà soát nội dung kỹ thuật              mô hình       đoạn bảo mật, ký số, xác thực + quy định, tài liệu kỹ thuật
     tong_hop    Ý kiến chung, kiến nghị                chương trình + mô hình; tiền lệ: ý kiến đơn vị đã tham gia trước đây
                 ⏸ CHỜ XÁC NHẬN                          người dùng    chọn, sửa từng ý kiến (bỏ qua nếu auto_confirm)
-    hoan_thien  Hoàn thiện công văn                    chương trình  thể thức, phụ lục bảng đề xuất chỉnh sửa; bản sạch + bản kèm nguồn
+    hoan_thien  Hoàn thiện công văn                    chương trình  thể thức; bản sạch + bản kèm nguồn tra cứu
 
 Nguyên tắc: phần XÁC ĐỊNH ĐƯỢC bằng quy tắc (thuật ngữ, căn cứ) do chương trình làm – không phụ thuộc mô hình, không bịa;
 mô hình chỉ nhận xét đoạn đã được chương trình chọn, với điều luật đã tra được; vị trí (điều, khoản) do chương trình xác định.
@@ -47,9 +48,12 @@ SKILL = "soan-cong-van-gop-y"
 PLAN = [("tiep_nhan", "Tiếp nhận dự thảo, văn bản đề nghị"), ("thuat_ngu", "Rà soát thuật ngữ chuyên môn"),
         ("can_cu", "Rà soát căn cứ pháp lý"), ("nhiem_vu", "Rà soát nhiệm vụ của ngành Cơ yếu"),
         ("ky_thuat", "Rà soát nội dung kỹ thuật (bảo mật, ký số, xác thực)"),
-        ("tong_hop", "Lập ý kiến chung, kiến nghị; chờ xác nhận"), ("hoan_thien", "Hoàn thiện công văn, phụ lục")]
+        ("tong_hop", "Lập ý kiến chung, kiến nghị; chờ xác nhận"), ("hoan_thien", "Hoàn thiện công văn")]
+# 1.6.0: đề nghị sửa TRỰC TIẾP – trích đúng câu chữ dự thảo cần sửa, câu thay thế viết sẵn, lý do lập luận theo
+# quy định [Q] và tiền lệ của đơn vị [T]
 ASPECT_SCHEMA = {"type": "object", "properties": {
-    "co_van_de": {"type": "boolean"}, "nhan_xet": {"type": "string"}, "de_nghi_sua": {"type": "string"},
+    "co_van_de": {"type": "boolean"}, "kieu": {"type": "string", "enum": ["sua", "bo_sung", "bo", "lam_ro"]},
+    "noi_dung_du_thao": {"type": "string"}, "de_nghi_sua": {"type": "string"}, "nhan_xet": {"type": "string"},
     "can_cu": {"type": "string"}, "muc_do": {"type": "string", "enum": ["cao", "trung_binh", "thap"]},
     # 1.5.0: ý kiến khác quan điểm đơn vị đã nêu trong tiền lệ → giải thích ngắn (không bắt buộc)
     "lech_tien_le": {"type": "string"}},
@@ -144,10 +148,17 @@ def term_rules(pos: list[tuple[str, str]], rules: list[dict]) -> list[dict]:
         for bad, where in hits.items():
             locs = list(dict.fromkeys(w[0] for w in where))
             vt = ", ".join(locs[:4]) + (f" và {len(locs) - 4} vị trí khác" if len(locs) > 4 else "")
-            out.append({"khia_canh": "thuat_ngu", "vi_tri": vt, "trich": _strip_md(where[0][1])[:400],
+            good = r["dung"].split(" / ")[0]
+            sent = _strip_md(where[0][1])[:400]
+            # sửa trực tiếp câu dự thảo: thay thuật ngữ cần tránh bằng thuật ngữ đúng (chương trình thay, không qua mô hình)
+            fixed = re.sub(re.escape(bad), good, sent, count=0, flags=re.I) if bad.lower() in sent.lower() else ""
+            out.append({"khia_canh": "thuat_ngu", "vi_tri": vt, "trich": sent, "kieu": "sua" if fixed else "de_nghi",
+                        "du_thao": sent if fixed else "",
                         "nhan_xet": f"Dự thảo dùng “{bad}”; thuật ngữ theo quy định là “{r['dung']}”"
-                                    + (f" ({r['ghi_chu']})" if r.get("ghi_chu") else "") + ".",
-                        "de_nghi_sua": f"Đề nghị thay “{bad}” bằng “{r['dung'].split(' / ')[0]}”.",
+                                    + (f" ({r['ghi_chu']})" if r.get("ghi_chu") else "")
+                                    + (f"; cách viết này còn xuất hiện tại {len(locs) - 1} vị trí khác, đề nghị sửa thống nhất"
+                                       if len(locs) > 1 else "") + ".",
+                        "de_nghi_sua": fixed or f"Đề nghị thay “{bad}” bằng “{good}”.",
                         "can_cu": r.get("can_cu", ""), "muc_do": "trung_binh", "nguon_tra_cuu": [], "boi": "chuong_trinh"})
     return out
 
@@ -203,8 +214,11 @@ def definition_checks(ctx: Ctx, md: str) -> list[dict]:
                 lc = locator(sec)
                 ref = f"{lc[:1].lower() + lc[1:] if not lc.startswith('Điều') else lc} {doc_name(sec)}"
                 out.append({"khia_canh": "thuat_ngu", "vi_tri": loc, "trich": f"{term} là {defi}"[:400],
-                            "nhan_xet": f"Định nghĩa “{term}” trong dự thảo chưa thống nhất với định nghĩa tại {ref}.",
-                            "de_nghi_sua": f"Đề nghị sử dụng định nghĩa tại {ref}: “{law_text[:500]}” hoặc dẫn chiếu quy định này.",
+                            "kieu": "sua", "du_thao": f"{term} là {defi}"[:400],
+                            "nhan_xet": f"Định nghĩa “{term}” trong dự thảo chưa thống nhất với định nghĩa tại {ref}; "
+                                        "dùng thống nhất định nghĩa của luật (hoặc dẫn chiếu quy định này) để tránh cách hiểu "
+                                        "khác nhau khi áp dụng.",
+                            "de_nghi_sua": law_text[:500],
                             "can_cu": ref, "muc_do": "trung_binh", "boi": "chuong_trinh",
                             "nguon_tra_cuu": [{"title": sec.get("ten"), "so_hieu": sec.get("so_hieu"), "vi_tri": locator(sec)}]})
             break
@@ -324,32 +338,38 @@ def _legal_context(ctx: Ctx, text: str, with_tech: bool) -> list[dict]:
     return out
 
 
-def review_aspect(ctx: Ctx, h, aspect: dict, pos: list[tuple[str, str]], prec: list[dict]) -> list[dict]:
+def review_aspect(ctx: Ctx, h, aspect: dict, pos: list[tuple[str, str]], prec: list[dict],
+                  refs: list[dict] | None = None) -> list[dict]:
+    """Rà soát các đoạn dự thảo thuộc một khía cạnh. 1.6.0: các đoạn được rà soát SONG SONG (AGENT_LLM_CONCURRENCY);
+    refs: đoạn văn của tài liệu tham khảo người dùng đưa thêm (chọn đoạn gần nhất với từng đoạn dự thảo)."""
     cands = candidate_passages(pos, [str(k) for k in aspect.get("tu_khoa") or []], S.agent_gopy_max_passages)
     if not cands:
         return []
     dctx = domain_context()
-    sys_p = prompt("gop-y-khia-canh") + (f"\n\nBỐI CẢNH NGÀNH:\n{dctx}" if dctx else "")
-    out = []
-    for k, c in enumerate(cands, 1):
-        h.sub(k, len(cands), f"{aspect['ten']} – {c['vi_tri']} ({k}/{len(cands)})")
+    sty = style_text("cong_van")  # văn phong riêng của đơn vị khi viết lý do, đề nghị
+    sys_p = prompt("gop-y-khia-canh") + (f"\n\nBỐI CẢNH NGÀNH:\n{dctx}" if dctx else "") + (f"\n\n{sty}" if sty else "")
+
+    def one(c):  # luồng phụ: tra quy định, tiền lệ, gọi mô hình cho MỘT đoạn
         law = _legal_context(ctx, c["text"], with_tech=aspect["id"] == "ky_thuat")
         qb = "\n\n".join(f"[Q{j + 1}] {x['ref']}\n{x['text']}" for j, x in enumerate(law)) or "(không tra được quy định liên quan)"
         # tiền lệ theo TỪNG đoạn (1.5.0): thẻ tri thức của văn bản đơn vị đã ban hành gần nhất với nội dung đoạn
-        pr = TL.find(ctx.user, c["text"], k=1, items_per_doc=2) or [p for s, p in D.rank(c["text"], prec, k=1) if s >= 3.0]
+        pr = TL.find(ctx.user, c["text"], k=1, items_per_doc=2) or [p for s_, p in D.rank(c["text"], prec, k=1) if s_ >= 3.0]
         prb = "\n\n" + TL.block(pr) if pr else ""
+        rf = [p for s_, p in D.rank(c["text"], refs or [], k=2) if s_ >= 3.0]
+        rfb = ("\n\nTÀI LIỆU THAM KHẢO NGƯỜI DÙNG CUNG CẤP:\n" + "\n\n".join(
+            f"[R{j + 1}] {x['title']} › {x['breadcrumb']}\n{truncate_tokens(x['text'], 300)}" for j, x in enumerate(rf))) if rf else ""
         try:
             r = ctx.llm_json([{"role": "system", "content": sys_p},
                               {"role": "user", "content": f"KHÍA CẠNH: {aspect['ten']}\n\nĐOẠN DỰ THẢO ({c['vi_tri']}):\n{c['text']}"
-                                                          f"\n\nQUY ĐỊNH LIÊN QUAN:\n{qb}{prb}"}],
-                             ASPECT_SCHEMA, task="gop-y-khia-canh", max_tokens=500)
+                                                          f"\n\nQUY ĐỊNH LIÊN QUAN:\n{qb}{prb}{rfb}"}],
+                             ASPECT_SCHEMA, task="gop-y-khia-canh", max_tokens=800)
         except LLMError as e:
             ctx.warn(f"{aspect['ten']} – {c['vi_tri']}: lỗi mô hình ({e}).")
-            continue
+            return None
         if not r.get("co_van_de") or not str(r.get("nhan_xet", "")).strip():
-            continue
+            return None
         cc = str(r.get("can_cu", "")).strip()
-        allowed = " ".join(x["ref"] + " " + x["text"] for x in law) + " " + dctx
+        allowed = " ".join(x["ref"] + " " + x["text"] for x in law) + " " + " ".join(x["text"] for x in rf) + " " + dctx
         if cc and not _cite_ok(cc, allowed):
             cc += " (cần đối chiếu)"
         dn = str(r.get("de_nghi_sua", "")).strip()
@@ -359,19 +379,40 @@ def review_aspect(ctx: Ctx, h, aspect: dict, pos: list[tuple[str, str]], prec: l
         if lech:
             ctx.warn(f"{aspect['ten']} – {c['vi_tri']}: ý kiến khác quan điểm đơn vị đã nêu tại "
                      f"{pr[0].get('ten') or pr[0].get('title')} – đề nghị cán bộ xem xét.")
-        out.append({"khia_canh": aspect["id"], "vi_tri": c["vi_tri"], "trich": c["text"][:600],
-                    "nhan_xet": str(r["nhan_xet"]).strip(), "de_nghi_sua": dn, "can_cu": cc,
-                    "muc_do": r.get("muc_do", "trung_binh"), "boi": "mo_hinh",
-                    "nguon_tra_cuu": [{k2: x[k2] for k2 in ("title", "so_hieu", "vi_tri")} for x in law],
-                    "tien_le": [{k2: p.get(k2) for k2 in ("ten", "doc_id", "title", "items", "ten_tep", "thu_muc", "link")}
-                                for p in pr],
-                    "lech_tien_le": lech})
-    return out
+        kieu = r.get("kieu") if r.get("kieu") in ("sua", "bo_sung", "bo", "lam_ro") else ("sua" if dn else "lam_ro")
+        return {"khia_canh": aspect["id"], "vi_tri": c["vi_tri"], "trich": c["text"][:600],
+                "kieu": kieu, "du_thao": excerpt(c["text"], str(r.get("noi_dung_du_thao") or "")),
+                "nhan_xet": str(r["nhan_xet"]).strip(), "de_nghi_sua": dn, "can_cu": cc,
+                "muc_do": r.get("muc_do", "trung_binh"), "boi": "mo_hinh",
+                "nguon_tra_cuu": [{k2: x[k2] for k2 in ("title", "so_hieu", "vi_tri")} for x in law]
+                + [{"title": x["title"], "so_hieu": "", "vi_tri": x["breadcrumb"]} for x in rf],
+                "tien_le": [{k2: p.get(k2) for k2 in ("ten", "doc_id", "title", "items", "ten_tep", "thu_muc", "link")}
+                            for p in pr],
+                "lech_tien_le": lech}
+
+    n_done = [0]
+
+    def tick(_i, c, _r):
+        n_done[0] += 1
+        h.sub(n_done[0], len(cands), f"{aspect['ten']} – đã rà soát {n_done[0]}/{len(cands)} đoạn")
+
+    return [x for x in ctx.llm_map(cands, one, tick) if x]
+
+
+def excerpt(passage: str, quote: str) -> str:
+    """Câu chữ dự thảo được đề nghị sửa: đoạn mô hình trích nếu có NGUYÊN VĂN trong đoạn dự thảo (so khớp bỏ định dạng,
+    khoảng trắng); không khớp → câu đầu của đoạn (không để mô hình "trích" câu không có trong dự thảo)."""
+    plain = _strip_md(passage)
+    q = _strip_md(quote).strip(" “”\"'.")
+    if len(q) >= 8 and re.sub(r"\s+", " ", q).lower() in re.sub(r"\s+", " ", plain).lower():
+        return q[:600]
+    first = re.split(r"(?<=[.;:])\s+", plain.strip(), maxsplit=1)[0]
+    return first[:600]
 
 
 def _duplicate(a: dict, b: dict) -> bool:
     """Cùng vị trí và nhận xét/đề nghị gần giống (một đoạn được nhận xét ở hai khía cạnh với cùng nội dung)."""
-    if a.get("vi_tri") != b.get("vi_tri"):
+    if a.get("vi_tri") != b.get("vi_tri") or a.get("vb", 0) != b.get("vb", 0):
         return False
     return _jaccard(a["nhan_xet"] + " " + a.get("de_nghi_sua", ""), b["nhan_xet"] + " " + b.get("de_nghi_sua", "")) >= 0.7
 
@@ -393,28 +434,42 @@ def run(ctx: Ctx):
 
     if not ctx.done("tiep_nhan"):
         with ctx.step("tiep_nhan", "Đang đọc dự thảo, văn bản đề nghị…") as h:
-            dt, cv = _load_inputs(ctx)
-            md = normalize_vn_structure(dt.markdown)
-            ten = inp.get("ten_du_thao") or _draft_title(dt)
+            dts, cv, ref_docs = _load_inputs(ctx)
+            drafts = []
+            for i, dt in enumerate(dts):
+                ten_i = (inp.get("ten_du_thao") if i == 0 and len(dts) == 1 else "") or _draft_title(dt)
+                drafts.append({"ten": ten_i, "md": normalize_vn_structure(dt.markdown)})
+            ten = drafts[0]["ten"] if len(drafts) == 1 else ", ".join(d["ten"] for d in drafts[:-1]) + " và " + drafts[-1]["ten"]
             cvm = {"so_hieu": inp.get("cv_so_hieu") or (cv.meta.get("so_hieu") if cv else ""),
                    "ngay": inp.get("cv_ngay") or (cv.meta.get("ngay_ban_hanh") if cv else ""),
                    "co_quan": inp.get("cv_co_quan") or (cv.meta.get("co_quan_ban_hanh") if cv else ""),
                    "trich_yeu": (cv.title if cv else "")}
-            pos = positions(md)
-            n_dieu = len({p[0].split("Điều ")[-1] for p in pos if "Điều " in p[0]})
-            h.out(f"Dự thảo “{ten[:80]}”: {n_dieu} điều" + (f" · văn bản đề nghị {cvm['so_hieu']}" if cvm["so_hieu"] else ""))
-            ctx.save_state(md=md, ten=ten, cv=cvm, findings={})
+            # tài liệu tham khảo thêm (1.6.0): chia đoạn để chọn đoạn gần nhất với từng đoạn dự thảo khi rà soát
+            refs_p = [{"title": d.title, "breadcrumb": p["breadcrumb"], "text": p["text"]}
+                      for d in ref_docs for p in D.passages(d, 400)][:400]
+            n_dieu = sum(len({p[0].split("Điều ")[-1] for p in positions(d["md"]) if "Điều " in p[0]}) for d in drafts)
+            h.out((f"Dự thảo “{ten[:80]}”" if len(drafts) == 1 else f"{len(drafts)} dự thảo") + f": {n_dieu} điều"
+                  + (f" · văn bản đề nghị {cvm['so_hieu']}" if cvm["so_hieu"] else "")
+                  + (f" · {len(ref_docs)} tài liệu tham khảo" if ref_docs else ""))
+            ctx.save_state(md=drafts[0]["md"], drafts=drafts, ten=ten, cv=cvm, ref_passages=refs_p, findings={})
             if not inp.get("ten_du_thao"):  # tiêu đề tác vụ theo tên dự thảo đọc được (lúc tạo chỉ có tên tệp)
                 ctx._save(title=f"Công văn: Tham gia ý kiến {ten}"[:300])
-    md, pos = st["md"], positions(st["md"])
+    drafts = st.get("drafts") or [{"ten": st["ten"], "md": st["md"]}]
     findings: dict = st.get("findings", {})
+    multi = len(drafts) > 1
+
+    def tag(items: list[dict], vb: int) -> list[dict]:
+        """Ý kiến thuộc dự thảo thứ vb (nhiều dự thảo trong một công văn)."""
+        return [{**x, "vb": vb} for x in items]
 
     if not ctx.done("thuat_ngu"):
         if "thuat_ngu" not in aspects:
             ctx.skip("thuat_ngu", "Khía cạnh đã tắt trong cấu hình")
         else:
             with ctx.step("thuat_ngu", "Đang dò thuật ngữ, đối chiếu định nghĩa với kho văn bản chuẩn…") as h:
-                f = term_rules(pos, cfg.get("thuat_ngu") or []) + definition_checks(ctx, md)
+                f = []
+                for vb, dr in enumerate(drafts):
+                    f += tag(term_rules(positions(dr["md"]), cfg.get("thuat_ngu") or []) + definition_checks(ctx, dr["md"]), vb)
                 findings["thuat_ngu"] = f
                 h.out(f"{len(f)} ý kiến" if f else "Không phát hiện vấn đề")
                 ctx.save_state(findings=findings)
@@ -424,7 +479,11 @@ def run(ctx: Ctx):
             ctx.skip("can_cu", "Khía cạnh đã tắt trong cấu hình")
         else:
             with ctx.step("can_cu", "Đang đối chiếu căn cứ pháp lý với kho văn bản chuẩn…") as h:
-                f, table = legal_basis_checks(ctx, md, cfg.get("can_cu_bat_buoc") or [])
+                f, table = [], []
+                for vb, dr in enumerate(drafts):
+                    f_i, t_i = legal_basis_checks(ctx, dr["md"], cfg.get("can_cu_bat_buoc") or [])
+                    f += tag(f_i, vb)
+                    table += t_i
                 findings["can_cu"] = f
                 h.out(f"{len(table)} văn bản viện dẫn · {len(f)} ý kiến")
                 ctx.save_state(findings=findings, refs=table)
@@ -441,7 +500,11 @@ def run(ctx: Ctx):
             ctx.skip(sid, "Khía cạnh đã tắt trong cấu hình")
             continue
         with ctx.step(sid) as h:
-            f = review_aspect(ctx, h, aspects[sid], pos, prec)
+            f = []
+            for vb, dr in enumerate(drafts):
+                if multi:
+                    h.detail(f"Dự thảo {vb + 1}/{len(drafts)}: {dr['ten'][:80]}")
+                f += tag(review_aspect(ctx, h, aspects[sid], positions(dr["md"]), prec, st.get("ref_passages")), vb)
             findings[sid] = f
             h.out(f"{len(f)} ý kiến" if f else "Không phát hiện vấn đề")
             ctx.save_state(findings=findings)
@@ -474,7 +537,8 @@ def run(ctx: Ctx):
                 ctx.confirm("tong_hop", payload, f"Đã lập {len(items)} ý kiến – đề nghị đồng chí chọn, sửa và xác nhận để hoàn thiện công văn.")
 
     with ctx.step("hoan_thien", "Đang hoàn thiện công văn theo thể thức…") as h:
-        ban_sach, ban_kem = compose(inp, sk, cfg, st["ten"], st["cv"], st["final"], st.get("refs", []), prec)
+        ban_sach, ban_kem = compose(inp, sk, cfg, st["ten"], st["cv"], st["final"], st.get("refs", []), prec,
+                                    drafts=[d["ten"] for d in drafts])
         chosen = [m for m in st["final"]["muc"] if m.get("chon", True)]
         h.out(f"{len(chosen)} ý kiến · {len(ban_sach.split())} từ")
     ctx.finish(ban_sach, {"ban_sach": ban_sach, "ban_can_cu": ban_kem, "muc": st["final"]["muc"], "ten_loai": "Công văn",
@@ -482,33 +546,57 @@ def run(ctx: Ctx):
                           "tien_le": [{k: p.get(k) for k in ("title", "so_hieu", "doc_id")} for p in prec]})
 
 
-def _load_inputs(ctx: Ctx) -> tuple[D.Doc, D.Doc | None]:
-    """Dự thảo (bắt buộc) và văn bản đề nghị tham gia ý kiến (tùy chọn). Hai tệp không chỉ rõ vai trò:
-    tệp có chữ "dự thảo" ở tên/đầu văn bản (hoặc dài hơn) là dự thảo."""
+_RE_CV_DN = re.compile(r"(de nghi|lay y kien|tham gia y kien|cho y kien|gop y)")
+
+
+def _load_inputs(ctx: Ctx) -> tuple[list[D.Doc], D.Doc | None, list[D.Doc]]:
+    """(các dự thảo, văn bản đề nghị tham gia ý kiến, tài liệu tham khảo thêm).
+
+    Tệp chỉ rõ vai trò (role du_thao / de_nghi) theo vai trò đó. Không chỉ rõ (1.6.0 – người dùng chỉ việc nạp các tệp):
+      - dự thảo: tên tệp hoặc phần đầu văn bản có chữ "dự thảo"; không tệp nào có → tệp dài nhất;
+      - văn bản đề nghị: công văn (trích yếu V/v hoặc ký hiệu CV) có nội dung đề nghị, lấy ý kiến – tệp đầu tiên phù hợp;
+      - các tệp còn lại: tài liệu tham khảo (căn cứ lập luận), cùng tài liệu người dùng đưa ở mục tham khảo thêm."""
     inp = ctx.input
-    loaded: list[D.Doc] = []
-    for u in inp.get("uploads") or []:
-        d = D.load_upload(u["upload_id"], u["filename"], u["path"], "")
-        d.meta["_role"], d.meta["_fname"] = u.get("role", ""), u["filename"]
-        loaded.append(d)
-    for did in inp.get("doc_ids") or []:
-        loaded.append(D.load_registered(ctx.user, did, ""))
+
+    def load_all(ups, dids, role_key=True):
+        out: list[D.Doc] = []
+        for u in ups or []:
+            d = D.load_upload(u["upload_id"], u["filename"], u["path"], "")
+            d.meta["_role"], d.meta["_fname"] = (u.get("role", "") if role_key else ""), u["filename"]
+            out.append(d)
+        for did in dids or []:
+            d = D.load_registered(ctx.user, did, "")
+            d.meta["_fname"] = d.title
+            out.append(d)
+        for d in out:
+            for w in d.warnings:
+                ctx.warn(w)
+        return out
+
+    loaded = load_all(inp.get("uploads"), inp.get("doc_ids"))
+    refs = load_all(inp.get("ref_uploads"), inp.get("ref_doc_ids"), role_key=False)
     if not loaded:
         raise ValueError("Chưa có dự thảo văn bản cần tham gia ý kiến.")
-    for d in loaded:
-        for w in d.warnings:
-            ctx.warn(w)
-    dt = next((d for d in loaded if d.meta.get("_role") == "du_thao"), None)
+
+    def head(d):
+        return _norm(d.meta.get("_fname", "") + " " + d.markdown[:1000])
+
+    dts = [d for d in loaded if d.meta.get("_role") == "du_thao"]
     cv = next((d for d in loaded if d.meta.get("_role") == "de_nghi"), None)
-    if not dt:
-        def _is_draft(d):
-            head = _norm(d.meta.get("_fname", "") + " " + d.markdown[:800])
-            return ("du thao" in head) * 10_000_000 + len(d.markdown)
-        rest = [d for d in loaded if d is not cv]
-        dt = max(rest, key=_is_draft)
-        if not cv:
-            cv = next((d for d in rest if d is not dt), None)
-    return dt, cv
+    rest = [d for d in loaded if d not in dts and d is not cv]
+    if not dts:
+        dts = [d for d in rest if "du thao" in head(d)]
+        if not dts:
+            dts = [max(rest, key=lambda d: len(d.markdown))] if rest else []
+        rest = [d for d in rest if d not in dts]
+    if not dts:
+        raise ValueError("Không xác định được dự thảo cần tham gia ý kiến – đề nghị tải lên tệp dự thảo.")
+    if not cv:
+        is_cv = [d for d in rest if (d.meta.get("loai") == "cong_van" or "v/v" in d.markdown[:1500].lower())
+                 and _RE_CV_DN.search(head(d))]
+        cv = is_cv[0] if is_cv else (rest[0] if len(loaded) == 2 and len(rest) == 1 else None)
+    refs = [d for d in rest if d is not cv] + refs
+    return dts, cv, refs
 
 
 def _draft_title(d: D.Doc) -> str:
@@ -543,7 +631,7 @@ def _recommendations(ctx: Ctx, ten: str, items: list[dict], prec: list[dict]) ->
 
 # ============================================================ hoàn thiện công văn (chương trình)
 def compose(inp: dict, sk: dict, cfg: dict, ten: str, cv: dict, final: dict, refs: list[dict],
-            prec: list[dict]) -> tuple[str, str]:
+            prec: list[dict], drafts: list[str] | None = None) -> tuple[str, str]:
     """Trả (bản sạch để trình ký, bản kèm nguồn tra cứu để rà soát)."""
     today = date.today()
     don_vi = inp.get("don_vi") or "Đơn vị"
@@ -567,27 +655,28 @@ def compose(inp: dict, sk: dict, cfg: dict, ten: str, cv: dict, final: dict, ref
     else:
         cau = cfg.get("cau_dan_khong_cv", "{don_vi} đã nghiên cứu {ten_du_thao} và tham gia ý kiến như sau:").format(
             don_vi=don_vi, ten_du_thao=ten)
-    chosen = [m for m in final.get("muc", []) if m.get("chon", True)]
-    names = {a["id"]: a["ten"] for a in cfg.get("khia_canh") or []}
-    order = [a["id"] for a in cfg.get("khia_canh") or []]
+    chosen = sorted((m for m in final.get("muc", []) if m.get("chon", True)), key=lambda m: (int(m.get("vb") or 0), _order_key(m)))
     body = ["## 1. Căn cứ", "", cau, "", "## 2. Nội dung tham gia ý kiến", "",
             f"**2.1. Ý kiến chung:** {final.get('y_kien_chung', '').strip()}", ""]
     work = list(body)
-    n = 1
-    for aid in order:
-        group = [m for m in chosen if m["khia_canh"] == aid]
-        if not group:
-            continue
-        n += 1
-        body += [f"**2.{n}. {names.get(aid, aid)}**", ""]
-        work += [f"**2.{n}. {names.get(aid, aid)}**", ""]
-        for m in group:
-            line = f"- {_item_text(m)}"
-            body.append(line)
+    if chosen:
+        # 1.6.0: ý kiến cụ thể theo THỨ TỰ điều, khoản của dự thảo; mỗi ý: câu chữ dự thảo → đề nghị sửa trực tiếp → lý do
+        head = "**2.2. Ý kiến cụ thể đối với từng nội dung của dự thảo:**"
+        body += [head, ""]
+        work += [head, ""]
+        cur_vb = None
+        for i, m in enumerate(chosen, 1):
+            vb = int(m.get("vb") or 0)
+            if drafts and len(drafts) > 1 and vb != cur_vb and vb < len(drafts):  # nhiều dự thảo: nhóm ý kiến theo dự thảo
+                cur_vb = vb
+                sub = f"*{chr(ord('a') + vb)}) Đối với {drafts[vb]}:*"
+                body += [sub, ""]
+                work += [sub, ""]
+            block = _item_block(i, m)
+            body += block + [""]
             src = "; ".join(f"{x.get('vi_tri') or ''} {x.get('title') or ''}".strip() for x in m.get("nguon_tra_cuu") or [])
-            work.append(line + (f" *[tra cứu: {src}]*" if src else "") + (" *[chương trình phát hiện]*" if m.get("boi") == "chuong_trinh" else ""))
-        body.append("")
-        work.append("")
+            tags = ([f"*[tra cứu: {src}]*"] if src else []) + (["*[chương trình phát hiện]*"] if m.get("boi") == "chuong_trinh" else [])
+            work += block + ([f"  {' '.join(tags)}"] if tags else []) + [""]
     kn = [k for k in final.get("kien_nghi", []) if str(k).strip()]
     if kn:
         sec = ["## 3. Đề xuất, kiến nghị", ""] + [f"- {k.strip().rstrip('.')}." for k in kn] + [""]
@@ -597,9 +686,8 @@ def compose(inp: dict, sk: dict, cfg: dict, ten: str, cv: dict, final: dict, ref
                "nghiên cứu, hoàn thiện./.")
     footer = ["", closing, "", "**Nơi nhận:**\n- Như trên;\n- Lưu: VT.", "",
               f"**{inp.get('nguoi_ky') or '(Chức vụ, họ tên người ký)'}**"]
-    table = _appendix(chosen)
     note = f"> *{DRAFT_NOTE}.*"
-    ban_sach = "\n".join([note, "", header, "", *body, *footer, *table])
+    ban_sach = "\n".join([note, "", header, "", *body, *footer])
     workp = ["", "---", "## Phụ lục nguồn (bản làm việc – không đưa vào văn bản ban hành)", ""]
     if refs:
         workp += ["**Văn bản dự thảo viện dẫn:**", "", "| Số hiệu | Trong kho văn bản chuẩn | Ghi chú |", "|---|---|---|"]
@@ -616,7 +704,7 @@ def compose(inp: dict, sk: dict, cfg: dict, ten: str, cv: dict, final: dict, ref
             workp.append(f"- {m['vi_tri']}: tiền lệ {_prec_ref(p)}"
                          + (f" – **khác quan điểm đã nêu:** {m['lech_tien_le']}" if m.get("lech_tien_le") else " – nhất quán"))
         workp.append("")
-    ban_kem = "\n".join([note, "", header, "", *work, *footer, *table, *workp])
+    ban_kem = "\n".join([note, "", header, "", *work, *footer, *workp])
     return ban_sach, ban_kem
 
 
@@ -627,28 +715,53 @@ def _prec_ref(p: dict) -> str:
     return f"{p.get('so_hieu') or p.get('title')} – {p.get('title')}"
 
 
-def _item_text(m: dict) -> str:
-    vt = m.get("vi_tri") or ""
-    if vt and not vt.startswith("Điều"):  # "Tại khoản 1 Điều 5", "Tại phần căn cứ"
+_POS_NUM = re.compile(r"(?:Điểm\s+([a-zđ])\s+)?(?:[Kk]hoản\s+(\d+)\s+)?Điều\s+(\d+)", re.I)
+
+
+def _order_key(m: dict) -> tuple:
+    """Thứ tự trong dự thảo: phần căn cứ trước, rồi theo điều → khoản → điểm của vị trí đầu tiên."""
+    vt = str(m.get("vi_tri") or "")
+    if not vt or "căn cứ" in vt.lower():
+        return (0, 0, 0, "")
+    x = _POS_NUM.search(vt)
+    if not x:
+        return (1, 0, 0, vt)
+    return (2, int(x.group(3)), int(x.group(2) or 0), x.group(1) or "")
+
+
+_KIEU = {"sua": "Đề nghị sửa thành", "bo_sung": "Đề nghị bổ sung", "lam_ro": "Đề nghị làm rõ"}
+
+
+def _kieu(m: dict) -> str:
+    k = m.get("kieu") or ""
+    if k in ("sua", "bo_sung", "bo", "lam_ro", "de_nghi"):
+        return k
+    return "de_nghi" if str(m.get("de_nghi_sua") or "").lstrip().startswith("Đề nghị") else "sua"
+
+
+def _q(s: str) -> str:
+    return "“" + str(s).strip().strip("“”\"").rstrip() + "”"
+
+
+def _item_block(i: int, m: dict) -> list[str]:
+    """Một ý kiến cụ thể: vị trí → câu chữ dự thảo → đề nghị sửa trực tiếp → lý do (phân tích, căn cứ)."""
+    vt = (m.get("vi_tri") or "").strip()
+    if vt and not vt.startswith("Điều"):
         vt = vt[0].lower() + vt[1:]
-    s = f"Tại {vt}: " if vt else ""
-    s += m["nhan_xet"].strip().rstrip(".") + "."
-    if m.get("de_nghi_sua"):
-        s += " " + m["de_nghi_sua"].strip()
-        s = s.rstrip() if s.rstrip().endswith((".", "”", "*")) else s.rstrip() + "."
-    if m.get("can_cu"):
-        s += f" (Căn cứ: {m['can_cu'].strip().rstrip('.')})."
-    return s
-
-
-def _appendix(chosen: list[dict]) -> list[str]:
-    rows = [m for m in chosen if m.get("de_nghi_sua")]
-    if not rows:
-        return []
-    esc = lambda x: str(x or "").replace("|", "\\|").replace("\n", " ")  # noqa: E731
-    out = ["", "---", "", "### PHỤ LỤC: BẢNG TỔNG HỢP ĐỀ XUẤT CHỈNH SỬA", "*(Kèm theo Công văn tham gia ý kiến)*", "",
-           "| TT | Vị trí | Nội dung dự thảo | Đề nghị chỉnh sửa | Lý do, căn cứ |", "|---|---|---|---|---|"]
-    for i, m in enumerate(rows, 1):
-        out.append(f"| {i} | {esc(m.get('vi_tri'))} | {esc(m.get('trich'))[:300]} | {esc(m['de_nghi_sua'])} | "
-                   f"{esc(m['nhan_xet'])}{(' – ' + esc(m['can_cu'])) if m.get('can_cu') else ''} |")
+    out = [f"**({i}) Tại {vt}:**" if vt else f"**({i})**"]
+    dt = (m.get("du_thao") or "").strip()
+    k, dn = _kieu(m), (m.get("de_nghi_sua") or "").strip()
+    if dt and k != "bo_sung":
+        out.append(f"- Dự thảo quy định: {_q(dt)}.")
+    if k == "bo":
+        out.append("- Đề nghị bỏ nội dung này.")
+    elif k == "de_nghi" and dn:
+        out.append(f"- {dn.rstrip('.')}.")
+    elif dn:
+        lead = _KIEU.get(k, "Đề nghị sửa thành")
+        out.append(f"- {lead}: {_q(dn) if k in ('sua', 'bo_sung') else dn.rstrip('.') + '.'}")
+    ly = (m.get("nhan_xet") or "").strip().rstrip(".")
+    if ly or m.get("can_cu"):
+        cc = str(m.get("can_cu") or "").strip().rstrip(".")
+        out.append(f"- Lý do: {ly}." + (f" Căn cứ: {cc}." if cc and cc.lower() not in ly.lower() else ""))
     return out

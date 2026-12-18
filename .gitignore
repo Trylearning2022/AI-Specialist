@@ -5,7 +5,7 @@ models/*/
 config/pki/*
 !config/pki/.gitkeep
 config/prometheus/llm_key
-bundle/
+bundle*/
 backups/
 frontend/node_modules/
 frontend/dist/

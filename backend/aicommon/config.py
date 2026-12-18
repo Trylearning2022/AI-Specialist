@@ -61,8 +61,6 @@ class Settings(BaseSettings):
     search_url: str = "http://search:8000"
     exact_url: str = "http://exact:8000"
     ingest_url: str = "http://ingest:8000"
-    summary_url: str = "http://summary:8000"
-    support_url: str = "http://support:8000"
     audit_url: str = "http://audit:8000"
     docling_url: str | None = "http://docling:5001"
     docling_api_key: str | None = None
@@ -124,6 +122,10 @@ class Settings(BaseSettings):
     dev_auth_allowed: bool = False  # chế độ dev chỉ chạy khi bật rõ ràng (máy phát triển)
     oidc_issuer: str = "https://ai.noibo.local/auth/realms/ai"
     oidc_jwks_url: str = "http://keycloak:8080/auth/realms/ai/protocol/openid-connect/certs"
+    # Quản trị tài khoản trên giao diện (1.6.0): gateway gọi Keycloak Admin REST bằng tài khoản quản trị bootstrap
+    kc_admin_url: str = "http://keycloak:8080/auth"
+    kc_admin_user: str = "kcadmin"
+    kc_admin_password: str = ""
     oidc_allowed_azp: str = "portal"
     dev_users_file: str = "/app/config/users.dev.yaml"
     rate_limit_per_min: int = 60
@@ -131,8 +133,6 @@ class Settings(BaseSettings):
     max_upload_mb: int = 100
 
     # ------------------------------------------------------------------ Hỗ trợ kỹ thuật
-    support_dir: str = "/app/support"
-    ticket_webhook_url: str | None = None
 
     # ------------------------------------------------------------------ Hồ sơ phần cứng (1.3.0)
     # cpu | gpu. Ảnh hưởng tới mặc định của các chức năng nặng (kiểm tra chéo bằng mô hình, số bước tác tử).
@@ -163,6 +163,10 @@ class Settings(BaseSettings):
     agent_part_tokens: int = 3000
     # Số tiêu chí tối đa áp dụng trong một lượt phân tích (giới hạn thời gian chạy trên CPU).
     agent_max_criteria: int = 20
+    # Số lượt gọi mô hình chạy SONG SONG trong một tác vụ dài (1.6.0 – tăng tốc; 1 = tuần tự như bản cũ).
+    # Nên nhỏ hơn LLM_MAIN_PARALLEL ít nhất 1 để luôn còn chỗ cho hỏi đáp trực tiếp.
+    agent_llm_concurrency: int = 2
+    llm_main_parallel: int = 4   # số phiên song song của máy chủ mô hình chính (LLM_MAIN_PARALLEL)
     # Tóm tắt văn bản (1.5.0): trần số token của bản tóm tắt (thực tế = 500 + 180 × số phần, không vượt trần).
     summary_max_tokens: int = 2500
     # Thẻ tri thức kho văn bản tham mưu (1.5.0): chạy nền khi rảnh, mỗi lượt tối đa CARD_BATCH văn bản.

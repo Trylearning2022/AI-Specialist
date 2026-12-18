@@ -35,6 +35,7 @@ from aicommon.config import get_settings
 from aicommon.embed import Embedder, Reranker
 from aicommon.markdown import chunk_markdown
 from aicommon.resources import glossary_hits
+from aicommon.authz import TECH_TYPES
 from aicommon.security import UserCtx, allowed_units, current_user, require, require_service
 from aicommon.text import estimate_tokens, tokens, unaccent
 
@@ -69,6 +70,20 @@ def qdrant() -> AsyncQdrantClient:
     return st.qdrant
 
 
+def col_mat() -> str:
+    """Kho Mật (1.6.0): tài liệu có độ mật ≥ 1 lập chỉ mục trong collection RIÊNG – chỉ được truy vấn khi tài khoản có
+    cấp độ mật hiệu lực ≥ 1 (đã có quyền "kho_mat"); tài liệu thường không bao giờ nằm chung với tài liệu Mật."""
+    return S.qdrant_collection + "_mat"
+
+
+def col_for(do_mat: int) -> str:
+    return col_mat() if int(do_mat or 0) >= 1 else S.qdrant_collection
+
+
+def cols_for(user: UserCtx) -> list[str]:
+    return [S.qdrant_collection] + ([col_mat()] if user.effective_clearance >= 1 else [])
+
+
 async def ensure_collection():
     """Tạo collection (vector dày "dense" + vector thưa "bm25" có IDF) và chỉ mục payload phục vụ lọc quyền."""
     if st.ready:
@@ -78,28 +93,33 @@ async def ensure_collection():
             return
         st.embedder = st.embedder or Embedder()
         st.reranker = st.reranker or Reranker()
-        q = qdrant()
-        if not await q.collection_exists(S.qdrant_collection):
-            dim = await st.embedder.dim()
-            await q.create_collection(
-                S.qdrant_collection,
-                vectors_config={"dense": qm.VectorParams(size=dim, distance=qm.Distance.COSINE)},
-                sparse_vectors_config={"bm25": qm.SparseVectorParams(modifier=qm.Modifier.IDF)},
-            )
-            for field, schema in (("doc_id", qm.PayloadSchemaType.KEYWORD), ("don_vi", qm.PayloadSchemaType.KEYWORD),
-                                  ("loai", qm.PayloadSchemaType.KEYWORD), ("do_mat", qm.PayloadSchemaType.INTEGER),
-                                  ("trang_thai", qm.PayloadSchemaType.KEYWORD), ("nguon", qm.PayloadSchemaType.KEYWORD),
-                                  ("ngay_ban_hanh", qm.PayloadSchemaType.KEYWORD),
-                                  ("section_id", qm.PayloadSchemaType.KEYWORD), ("nhom", qm.PayloadSchemaType.KEYWORD),
-                                  ("ban_nhap", qm.PayloadSchemaType.BOOL),
-                                  ("co_quan_lien_quan", qm.PayloadSchemaType.KEYWORD),
-                                  ("chu_de", qm.PayloadSchemaType.KEYWORD)):
-                try:
-                    await q.create_payload_index(S.qdrant_collection, field, schema)
-                except Exception:  # chế độ local không hỗ trợ chỉ mục payload
-                    pass
-            log.info("Đã tạo collection %s (dim=%s)", S.qdrant_collection, dim)
+        for name in (S.qdrant_collection, col_mat()):
+            await _create(name)
         st.ready = True
+
+
+async def _create(name: str):
+    q = qdrant()
+    if not await q.collection_exists(name):
+        dim = await st.embedder.dim()
+        await q.create_collection(
+            name,
+            vectors_config={"dense": qm.VectorParams(size=dim, distance=qm.Distance.COSINE)},
+            sparse_vectors_config={"bm25": qm.SparseVectorParams(modifier=qm.Modifier.IDF)},
+        )
+        for field, schema in (("doc_id", qm.PayloadSchemaType.KEYWORD), ("don_vi", qm.PayloadSchemaType.KEYWORD),
+                              ("loai", qm.PayloadSchemaType.KEYWORD), ("do_mat", qm.PayloadSchemaType.INTEGER),
+                              ("trang_thai", qm.PayloadSchemaType.KEYWORD), ("nguon", qm.PayloadSchemaType.KEYWORD),
+                              ("ngay_ban_hanh", qm.PayloadSchemaType.KEYWORD),
+                              ("section_id", qm.PayloadSchemaType.KEYWORD), ("nhom", qm.PayloadSchemaType.KEYWORD),
+                              ("ban_nhap", qm.PayloadSchemaType.BOOL),
+                              ("co_quan_lien_quan", qm.PayloadSchemaType.KEYWORD),
+                              ("chu_de", qm.PayloadSchemaType.KEYWORD)):
+            try:
+                await q.create_payload_index(name, field, schema)
+            except Exception:  # chế độ local không hỗ trợ chỉ mục payload
+                pass
+        log.info("Đã tạo collection %s (dim=%s)", name, dim)
 
 
 # ---------- Vector thưa kiểu BM25 ----------
@@ -181,6 +201,8 @@ def _acl_filter(user: UserCtx, f: dict | None = None) -> qm.Filter:
     units = allowed_units(user)
     if units is not None:
         must.append(qm.FieldCondition(key="don_vi", match=qm.MatchAny(any=units)))
+    if user.cats:  # 1.6.0: chỉ danh mục dữ liệu vai trò được xem (aicommon/authz.CATS)
+        must.append(qm.Filter(should=[_cat_cond(c) for c in user.cats if c in _CATS] or [_NONE]))
     f = f or {}
     if f.get("loai"):
         loai = f["loai"] if isinstance(f["loai"], list) else [f["loai"]]
@@ -208,6 +230,24 @@ def _acl_filter(user: UserCtx, f: dict | None = None) -> qm.Filter:
         must.append(qm.FieldCondition(key="ngay_ban_hanh", range=qm.DatetimeRange(
             gte=f.get("tu_ngay") or None, lte=f.get("den_ngay") or None)))
     return qm.Filter(must=must, must_not=must_not or None)
+
+
+_DI = qm.FieldCondition(key="nhom", match=qm.MatchValue(value="van_ban_di"))
+_B = qm.FieldCondition(key="nguon", match=qm.MatchValue(value="B"))
+_TECH = qm.FieldCondition(key="loai", match=qm.MatchAny(any=list(TECH_TYPES)))
+_NONE = qm.FieldCondition(key="doc_id", match=qm.MatchValue(value="__khong_co__"))
+_CATS = ("tham_muu", "chuan", "ky_thuat", "tham_khao")
+
+
+def _cat_cond(c: str):
+    """Điều kiện của một danh mục – khớp aicommon/authz.category()."""
+    if c == "tham_muu":
+        return _DI
+    if c == "chuan":
+        return qm.Filter(must=[_B], must_not=[_DI])
+    if c == "ky_thuat":
+        return qm.Filter(must=[_TECH], must_not=[_DI, _B])
+    return qm.Filter(must_not=[_DI, _B, _TECH])
 
 
 @app.post("/index")
@@ -239,19 +279,22 @@ async def index(req: IndexReq, user: UserCtx = Depends(require("reviewer", "admi
                              payload={**base, **c, "tokens": estimate_tokens(c["text"])})
               for c, v, t in zip(chunks, vecs, texts)]
     q = qdrant()
-    await q.delete(S.qdrant_collection, points_selector=qm.FilterSelector(filter=qm.Filter(
-        must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=req.doc_id))])))
+    for name in (S.qdrant_collection, col_mat()):
+        await q.delete(name, points_selector=qm.FilterSelector(filter=qm.Filter(
+            must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=req.doc_id))])))
+    target = col_for(base["do_mat"])
     for i in range(0, len(points), 64):
-        await q.upsert(S.qdrant_collection, points=points[i:i + 64])
-    return {"doc_id": req.doc_id, "chunks": len(points)}
+        await q.upsert(target, points=points[i:i + 64])
+    return {"doc_id": req.doc_id, "chunks": len(points), "kho": "mat" if target == col_mat() else "thuong"}
 
 
 @app.delete("/docs/{doc_id}")
 async def delete_doc(doc_id: str, user: UserCtx = Depends(require("reviewer", "admin")),
                      _svc: str = Depends(require_service("ingest", "tools"))):
     await ensure_collection()
-    await qdrant().delete(S.qdrant_collection, points_selector=qm.FilterSelector(filter=qm.Filter(
-        must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=doc_id))])))
+    for name in (S.qdrant_collection, col_mat()):
+        await qdrant().delete(name, points_selector=qm.FilterSelector(filter=qm.Filter(
+            must=[qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=doc_id))])))
     return {"doc_id": doc_id, "deleted": True}
 
 
@@ -266,9 +309,9 @@ class SearchReq(BaseModel):
     explain: bool = False             # trả thêm thứ hạng từng nhánh để chẩn đoán (tools/search_debug.py)
 
 
-async def _section_chunks(doc_id: str, section_id: str) -> list[dict]:
+async def _section_chunks(doc_id: str, section_id: str, col: str | None = None) -> list[dict]:
     """Mọi đoạn của một mục, theo thứ tự trong tài liệu."""
-    pts, _ = await qdrant().scroll(S.qdrant_collection, limit=200, with_payload=True, with_vectors=False,
+    pts, _ = await qdrant().scroll(col or S.qdrant_collection, limit=200, with_payload=True, with_vectors=False,
                                    scroll_filter=qm.Filter(must=[
                                        qm.FieldCondition(key="doc_id", match=qm.MatchValue(value=doc_id)),
                                        qm.FieldCondition(key="section_id", match=qm.MatchValue(value=section_id))]))
@@ -284,7 +327,7 @@ async def _expand(groups: list[list[dict]]) -> list[dict]:
     for hits in groups:
         top = hits[0]
         try:
-            allc = await _section_chunks(top["doc_id"], top["section_id"])
+            allc = await _section_chunks(top["doc_id"], top["section_id"], top.get("_col"))
         except Exception as e:  # không chặn câu trả lời vì lỗi mở rộng
             log.warning("Không mở rộng được mục %s: %s", top["section_id"], e)
             allc = []
@@ -313,13 +356,16 @@ async def search(req: SearchReq, user: UserCtx = Depends(current_user)):
     q_ext = expand_query(req.query)
     qv = (await st.embedder.embed([q_ext]))[0]
     flt = _acl_filter(user, req.filters)
-    res = await qdrant().query_points(
-        S.qdrant_collection,
-        prefetch=[qm.Prefetch(query=qv, using="dense", limit=n, filter=flt),
-                  qm.Prefetch(query=sparse_query(q_ext), using="bm25", limit=n, filter=flt)],
-        query=qm.FusionQuery(fusion=qm.Fusion.RRF), limit=n,
-        query_filter=flt, with_payload=True)
-    hits = [{**p.payload, "score": p.score} for p in res.points]
+    hits = []
+    for col in cols_for(user):
+        res = await qdrant().query_points(
+            col,
+            prefetch=[qm.Prefetch(query=qv, using="dense", limit=n, filter=flt),
+                      qm.Prefetch(query=sparse_query(q_ext), using="bm25", limit=n, filter=flt)],
+            query=qm.FusionQuery(fusion=qm.Fusion.RRF), limit=n,
+            query_filter=flt, with_payload=True)
+        hits += [{**p.payload, "score": p.score, "_col": col} for p in res.points]
+    hits = sorted(hits, key=lambda h: -h["score"])[:n]
     explain: dict = {}
     if req.explain:  # thứ hạng từng nhánh – chỉ phục vụ chẩn đoán, tốn thêm 2 truy vấn
         d = await qdrant().query_points(S.qdrant_collection, query=qv, using="dense", limit=n, query_filter=flt,
@@ -385,4 +431,8 @@ async def find_documents(req: SearchReq, user: UserCtx = Depends(current_user)):
 async def stats(user: UserCtx = Depends(require("admin", "reviewer"))):
     await ensure_collection()
     info = await qdrant().get_collection(S.qdrant_collection)
-    return {"collection": S.qdrant_collection, "points": info.points_count, "status": str(info.status)}
+    out = {"collection": S.qdrant_collection, "points": info.points_count, "status": str(info.status)}
+    if user.effective_clearance >= 1:
+        mi = await qdrant().get_collection(col_mat())
+        out["kho_mat"] = {"collection": col_mat(), "points": mi.points_count}
+    return out

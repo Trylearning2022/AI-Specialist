@@ -65,3 +65,9 @@ async function loadMe() {
 }
 
 export const has = (...roles) => !!auth.user && roles.some((r) => auth.user.roles.includes(r))
+
+// 1.6.0: quyền chức năng, danh mục dữ liệu (máy chủ tính theo vai trò của tài khoản – aicommon/authz.py)
+export const can = (...perms) => !!auth.user && perms.some((p) => (auth.user.perms || []).includes(p))
+export const catOk = (c) => !!auth.user && (!(auth.user.cats || []).length || auth.user.cats.includes(c))
+export const napOk = (c) => can('du_lieu_nap') && (!(auth.user.nap || []).length || auth.user.nap.includes(c))
+export const matOk = () => !!auth.user && can('kho_mat') && auth.user.effective_clearance >= 1

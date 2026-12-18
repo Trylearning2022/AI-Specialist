@@ -7,10 +7,12 @@ from aicommon.app import create_app
 from aicommon.audit import emit
 from aicommon.config import get_settings
 from aicommon.markdown import parse_sections, split_frontmatter
-from aicommon.security import UserCtx, can_access, current_user, require, require_service
+from aicommon.security import UserCtx, can_access, require, require_cat, require_service
 
 from .kb import DOC_DIR, KB
 
+# 1.6.0: kho văn bản chuẩn chỉ phục vụ tài khoản được cấp quyền xem danh mục "Văn bản chuẩn"
+CHUAN = require_cat("chuan")
 app = create_app("exact")
 S = get_settings()
 kb = KB(S.kb_dir)
@@ -43,29 +45,29 @@ def _doc(doc_id: str, user: UserCtx):
 
 
 @app.get("/catalog")
-def catalog(user: UserCtx = Depends(current_user)):
+def catalog(user: UserCtx = Depends(CHUAN)):
     vis = _visible(user)
     return {"commit": kb.commit, "docs": [kb.doc_summary(d) for d in kb.docs.values() if d.doc_id in vis]}
 
 
 @app.get("/docs/{doc_id}")
-def doc(doc_id: str, user: UserCtx = Depends(current_user)):
+def doc(doc_id: str, user: UserCtx = Depends(CHUAN)):
     d = _doc(doc_id, user)
     return {**kb.doc_summary(d), "commit": kb.commit, "toc": kb.toc(d)}
 
 
 @app.get("/docs/{doc_id}/raw", response_class=PlainTextResponse)
-def raw(doc_id: str, user: UserCtx = Depends(current_user)):
+def raw(doc_id: str, user: UserCtx = Depends(CHUAN)):
     return "".join(_doc(doc_id, user).lines)
 
 
 @app.get("/docs/{doc_id}/versions")
-def versions(doc_id: str, user: UserCtx = Depends(current_user)):
+def versions(doc_id: str, user: UserCtx = Depends(CHUAN)):
     return {"versions": kb.versions(_doc(doc_id, user))}
 
 
 @app.get("/docs/{doc_id}/diff", response_class=PlainTextResponse)
-def diff(doc_id: str, a: str, b: str, user: UserCtx = Depends(current_user)):
+def diff(doc_id: str, a: str, b: str, user: UserCtx = Depends(CHUAN)):
     try:
         return kb.diff(_doc(doc_id, user), a, b)
     except ValueError as e:
@@ -73,7 +75,7 @@ def diff(doc_id: str, a: str, b: str, user: UserCtx = Depends(current_user)):
 
 
 @app.get("/sections/{section_id}")
-def section(section_id: str, user: UserCtx = Depends(current_user)):
+def section(section_id: str, user: UserCtx = Depends(CHUAN)):
     sec = kb.section(section_id)
     if not sec or sec["doc_id"] not in _visible(user):
         raise HTTPException(404, "Không tìm thấy mục hoặc không có quyền truy cập")
@@ -88,7 +90,7 @@ class Query(BaseModel):
 
 
 @app.post("/search")
-def search(q: Query, user: UserCtx = Depends(current_user)):
+def search(q: Query, user: UserCtx = Depends(CHUAN)):
     vis = _visible(user)
     if q.doc_ids:
         vis &= set(q.doc_ids)
@@ -96,7 +98,7 @@ def search(q: Query, user: UserCtx = Depends(current_user)):
 
 
 @app.post("/resolve")
-def resolve(q: Query, user: UserCtx = Depends(current_user)):
+def resolve(q: Query, user: UserCtx = Depends(CHUAN)):
     vis = _visible(user)
     return {"section_ids": [s for s in kb.resolve(q.query, vis) if kb.sections[s][0].doc_id in vis]}
 
@@ -106,13 +108,13 @@ class TocReq(BaseModel):
 
 
 @app.post("/toc-text", response_class=PlainTextResponse)
-def toc_text(req: TocReq, user: UserCtx = Depends(current_user)):
+def toc_text(req: TocReq, user: UserCtx = Depends(CHUAN)):
     vis = _visible(user)
     return kb.toc_text([d for d in req.doc_ids if d in vis])
 
 
 @app.get("/index-md", response_class=PlainTextResponse)
-def index_md(user: UserCtx = Depends(current_user)):
+def index_md(user: UserCtx = Depends(CHUAN)):
     return kb.index_md()
 
 

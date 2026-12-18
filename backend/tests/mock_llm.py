@@ -77,6 +77,15 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
             rows.append({"chi_tieu": f"Số {m.group(2)}", "gia_tri": m.group(1), "don_vi_tinh": m.group(2), "doi_tuong": ""})
         rows.append({"chi_tieu": "Số bịa", "gia_tri": "123456", "don_vi_tinh": "", "doi_tuong": ""})
         return {"y_chinh": lines[1:3], "so_lieu": rows}
+    # ---- 1.6.0: tóm tắt, so sánh nhiều văn bản
+    if task == "so-sanh-van-ban":
+        labs = sorted(set(re.findall(r"^\[(S\d+)\]", user, re.M)))
+        return {"giong": [{"noi_dung": "Cùng đề cập công tác chứng thư số", "van_ban": labs},
+                          {"noi_dung": "Ý chỉ một văn bản", "van_ban": labs[:1]},
+                          {"noi_dung": "Nhãn lạ", "van_ban": ["S9", "S8"]}],
+                "khac": [{"khia_canh": "Thời hạn", "chi_tiet": [{"van_ban": f"[{x}]", "noi_dung": f"Thời hạn của {x}"} for x in labs]},
+                         {"khia_canh": "Số liệu bịa", "chi_tiet": [{"van_ban": x, "noi_dung": "777777 thiết bị"} for x in labs]}],
+                "nhan_xet": "Các văn bản bổ sung cho nhau."}
     # ---- 1.6.0: tổng hợp theo mẫu của người dùng
     if task == "tong-hop-chat-loc":
         sysm = msgs[0]["content"]
@@ -110,10 +119,6 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
         return "Theo kết quả tra cứu, nội dung có trong tài liệu [1]."
     if task == "tom-tat-hoi-thoai":
         return {"tom_tat": "Người dùng đã hỏi về thiết bị lưu khóa."}
-    if task == "ho-tro-chon":
-        return {"lua_chon": 0 if "có" in user.split("TRẢ LỜI:")[-1].lower() else 1}
-    if task == "de-xuat-tri-thuc":
-        return {"tieu_de": "Máy in không nhận lệnh in", "noi_dung": "## Triệu chứng\nKhông in được.\n\n## Cách xử lý\n1. Khởi động lại dịch vụ in."}
     if task == "chao-hoi":
         return "Xin chào, tôi là trợ lý AI nội bộ."
     # ---- 1.3.0: tác vụ dài (agent-svc)
@@ -179,12 +184,14 @@ def _answer(task: str, msgs: list[dict], body: dict) -> dict | str:
         # căn cứ "Điều 99" (không có trong quy định đã cung cấp) để kiểm tra chương trình gắn "(cần đối chiếu)"
         doan = user.split("ĐOẠN DỰ THẢO", 1)[-1].split("QUY ĐỊNH LIÊN QUAN", 1)[0]
         if "Bộ Công an" in doan and "cơ yếu" in doan:
-            return {"co_van_de": True, "nhan_xet": "Giao Bộ Công an kiểm tra hệ thống thông tin cơ yếu chưa đúng thẩm quyền.",
-                    "de_nghi_sua": "Đề nghị sửa thành: Ban Cơ yếu Chính phủ chủ trì đối với hệ thống thông tin cơ yếu.",
+            return {"co_van_de": True, "kieu": "sua", "noi_dung_du_thao": "Bộ Công an",
+                    "nhan_xet": "Giao Bộ Công an kiểm tra hệ thống thông tin cơ yếu chưa đúng thẩm quyền.",
+                    "de_nghi_sua": "Ban Cơ yếu Chính phủ chủ trì đối với hệ thống thông tin cơ yếu.",
                     "can_cu": "Điều 99 Luật An ninh mạng", "muc_do": "cao"}
         if "Internet" in doan and "bí mật" in doan:
-            return {"co_van_de": True, "nhan_xet": "Thông tin bí mật nhà nước chỉ đặt mật khẩu là chưa bảo đảm.",
-                    "de_nghi_sua": "Đề nghị sửa thành: phải được mã hóa bằng mật mã cơ yếu.", "can_cu": "", "muc_do": "cao"}
+            return {"co_van_de": True, "kieu": "sua", "noi_dung_du_thao": "câu không có trong dự thảo xyz",
+                    "nhan_xet": "Thông tin bí mật nhà nước chỉ đặt mật khẩu là chưa bảo đảm.",
+                    "de_nghi_sua": "phải được mã hóa bằng mật mã cơ yếu.", "can_cu": "", "muc_do": "cao"}
         return {"co_van_de": False, "nhan_xet": "", "de_nghi_sua": "", "can_cu": "", "muc_do": "thap"}
     if task == "gop-y-kien-nghi":
         return {"kien_nghi": ["Đề nghị cơ quan chủ trì soạn thảo lấy ý kiến Ban Cơ yếu Chính phủ đối với nội dung về mật mã"]}

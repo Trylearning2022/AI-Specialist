@@ -344,9 +344,12 @@ def test_gop_y_structure_aspects_confirm_and_archive():
     i1, i2, i3 = md.index("## 1. Căn cứ"), md.index("## 2. Nội dung tham gia ý kiến"), md.index("## 3. Đề xuất, kiến nghị")
     assert i1 < i2 < i3
     assert "Thực hiện đề nghị của Bộ Tư pháp tại Công văn số 12/CV-BTP ngày 02/11/2026" in md
-    for h in ("Về thuật ngữ chuyên môn", "Về căn cứ pháp lý", "Về nhiệm vụ của ngành Cơ yếu", "Về nội dung kỹ thuật"):
-        assert h in md, h
-    assert bo not in md and "Tại khoản 1 Điều 5" in md and "BẢNG TỔNG HỢP ĐỀ XUẤT CHỈNH SỬA" in md
+    assert "2.2. Ý kiến cụ thể" in md and "BẢNG TỔNG HỢP ĐỀ XUẤT CHỈNH SỬA" not in md
+    assert bo not in md and "Tại khoản 1 Điều 5:**" in md
+    # 1.6.0: sửa trực tiếp – câu chữ dự thảo mô hình trích phải có nguyên văn; trích sai → lấy câu đầu của đoạn
+    assert "- Dự thảo quy định: “Bộ Công an”." in md and "- Đề nghị sửa thành: “Ban Cơ yếu Chính phủ chủ trì" in md
+    assert "câu không có trong dự thảo xyz" not in md
+    assert md.index("Tại phần căn cứ") < md.index("Tại khoản 1 Điều 5") < md.index("Tại khoản 2 Điều 5")
     assert "Phụ lục nguồn" in t["artifacts"]["ban_can_cu"] and "Phụ lục nguồn" not in md
     # đưa văn bản đã ban hành vào kho → tác vụ nạp nhóm van_ban_di chờ kiểm duyệt
     r = c.post(f"/api/agent/tasks/{t['id']}/archive", headers=H("canbo"), json={"so_hieu": "99/CV-ĐVA"}).json()
@@ -691,3 +694,71 @@ def test_folder_batch_upload_marks_drafts_and_approves(tmp_path):
     assert "ban_nhap" in csv_txt and "Thumbs.db" in csv_txt
     # cán bộ thường: không duyệt cả lô được (văn bản chờ kiểm duyệt)
     assert c.post("/api/ingest/batches", headers=H("canbo"), json={"nhom": "van_ban_di", "duyet": True}).json()["options"]["duyet"] is False
+
+
+def test_multi_document_summary_and_comparison():
+    """1.6.0: nhiều tệp + "so sánh" → tóm tắt từng văn bản rồi so sánh; nhãn lạ, ý chỉ một văn bản bị loại; số bịa đánh dấu."""
+    u1 = upload("kh-a.md", NEW_DOC)
+    u2 = upload("kh-b.md", NEW_DOC.replace("2027", "2028"))
+    fin = sse({"message": "So sánh hai kế hoạch này", "attachments": [u1, u2]})[-1][1]
+    assert fin["route"] == "tom_tat_nhieu" and fin["task"]["kind"] == "tom_tat_nhieu"
+    t = wait_task(fin["task"]["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    md, a = t["result"], t["artifacts"]
+    for h in ("## I. Các văn bản", "## II. Tóm tắt từng văn bản", "### [S1]", "### [S2]", "## III. Điểm giống nhau",
+              "## IV. Điểm khác nhau", "| Khía cạnh | [S1] | [S2] |", "## V. Nhận xét chung"):
+        assert h in md, h
+    assert [g["noi_dung"] for g in a["so_sanh"]["giong"]] == ["Cùng đề cập công tác chứng thư số"]
+    assert "Thời hạn của S1" in md and "777777 thiết bị *(số liệu cần đối chiếu)*" in md
+    assert any("Đã loại 2 ý so sánh" in w for w in t["warnings"])
+    assert c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "tom_tat_nhieu", "input": {"upload_ids": [u1]}}).status_code == 400
+
+
+CV_DEN = """BỘ TƯ PHÁP
+Số: 45/BTP-VP
+V/v đề nghị cung cấp số liệu thiết bị lưu khóa bí mật
+
+Kính gửi: Ban Cơ yếu Đơn vị A
+
+Để tổng hợp báo cáo, Bộ Tư pháp đề nghị Quý cơ quan cung cấp số liệu thiết bị lưu khóa bí mật đã cấp phát, thu hồi
+trong năm 2026 và đề xuất nhu cầu năm 2027, gửi về Bộ Tư pháp trước ngày 30/12/2026.
+"""
+
+
+def test_cong_van_gui_di_from_uploaded_letter_only():
+    """1.6.0 – Xử lý công văn, hình thức gửi đi theo chủ đề: chỉ nạp văn bản cần xử lý; chủ đề, nơi nhận rút ra từ văn bản."""
+    uid = upload("cv-den-btp.md", CV_DEN)
+    ref = upload("tai-lieu-tham-khao.md", "# Số liệu thiết bị\n\nNăm 2026 đơn vị cấp phát 120 thiết bị lưu khóa bí mật.\n")
+    assert c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "soan_thao", "input": {
+        "mau": "soan-cong-van-gop-y", "che_do": "tra_loi"}}).status_code == 400
+    t = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "soan_thao", "input": {
+        "mau": "soan-cong-van-gop-y", "che_do": "tra_loi", "chinh_ids": [uid], "ref_upload_ids": [ref], "auto_confirm": True}}).json()
+    assert "path" not in str(t)
+    t = wait_task(t["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    md, a = t["result"], t["artifacts"]
+    assert "V/v " in md and "cung cấp số liệu thiết bị lưu khóa" in md
+    for h in ("1. Căn cứ, tình hình", "2. Nội dung", "3. Đề nghị, kiến nghị"):
+        assert h in md, h
+    assert "văn bản cần xử lý" in a["ban_can_cu"] and t["title"].startswith("Công văn:")
+    assert any(s["title"] for s in a["sources"] if s.get("chinh"))
+
+
+def test_gop_y_multiple_drafts_and_reference():
+    """1.6.0 – tham gia ý kiến nhiều dự thảo trong một công văn; công văn đề nghị tự nhận; tài liệu tham khảo thêm."""
+    import pathlib
+    fx = (pathlib.Path(__file__).parent / "fixtures" / "du-thao-gop-y.md").read_text(encoding="utf-8")
+    d1 = upload("du-thao-nghi-dinh.md", fx)
+    d2 = upload("du-thao-thong-tu.md", fx.replace("NGHỊ ĐỊNH", "THÔNG TƯ", 1))
+    cv = upload("cv-de-nghi.md", "BỘ TƯ PHÁP\nSố: 12/CV-BTP\nV/v lấy ý kiến dự án Nghị định\n\nKính gửi: Đơn vị A\n\n"
+                                 "Bộ Tư pháp đề nghị Quý cơ quan tham gia ý kiến đối với các văn bản gửi kèm.\n")
+    ref = upload("tham-khao.md", "# Ghi chú\n\nHệ thống thông tin cơ yếu do Ban Cơ yếu Chính phủ quản lý, kiểm tra.\n")
+    t = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "soan_thao", "input": {
+        "mau": "soan-cong-van-gop-y", "che_do": "gop_y", "upload_ids": [d1, cv, d2], "ref_upload_ids": [ref],
+        "auto_confirm": True}}).json()
+    t = wait_task(t["id"], until=("xong", "loi"))
+    assert t["status"] == "xong", t
+    md = t["result"]
+    assert "Công văn số 12/CV-BTP" in md and "*a) Đối với" in md and "*b) Đối với" in md
+    assert {m.get("vb") for m in t["artifacts"]["muc"]} == {0, 1}
+    assert "Phụ lục" not in md

@@ -34,7 +34,7 @@
 
 <script setup>
 // embedded: hiển thị trong một thẻ của Kho dữ liệu (1.6.0), không có tiêu đề trang
-const props = defineProps({ embedded: Boolean, nhom: { type: String, default: '' }, loaiCo: { type: String, default: '' }, trackCo: { type: String, default: '' } })
+const props = defineProps({ embedded: Boolean, nhom: { type: String, default: '' }, loaiCo: { type: String, default: '' }, trackCo: { type: String, default: '' }, mat: { type: Number, default: -1 } })
 import { nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
@@ -57,7 +57,7 @@ onMounted(async () => {
   }
 })
 async function load() {
-  docs.value = await api.get('/ingest/documents', { q: q.value, loai: props.loaiCo || loai.value, track: props.trackCo || track.value, nhom: props.nhom })
+  docs.value = await api.get('/ingest/documents', { q: q.value, loai: props.loaiCo || loai.value, track: props.trackCo || track.value, nhom: props.nhom, mat: props.mat })
 }
 defineExpose({ load })
 async function view(d) { cur.value = d; curMd.value = (await api.get(`/ingest/documents/${d.doc_id}/markdown`)).replace(/^---[\s\S]*?\n---\n/, '') }

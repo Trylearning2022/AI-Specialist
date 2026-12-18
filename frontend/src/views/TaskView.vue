@@ -98,8 +98,10 @@
             <div v-for="m in (a.muc || []).filter((x) => x.chon !== false)" :key="m.id" :class="['issue', m.muc_do]">
               <div class="row"><span :class="['sev', m.muc_do]">{{ SEVL[m.muc_do] }}</span>
                 <span class="muted small">{{ ASPECT[m.khia_canh] || m.khia_canh }} · {{ m.vi_tri }}</span></div>
-              <p>{{ m.nhan_xet }}</p>
-              <div v-if="m.de_nghi_sua" class="proposal"><Icon name="pen" :size="13" /> {{ m.de_nghi_sua }}</div>
+              <blockquote v-if="m.du_thao">Dự thảo: “{{ m.du_thao }}”</blockquote>
+              <div v-if="m.de_nghi_sua || m.kieu === 'bo'" class="proposal"><Icon name="pen" :size="13" />
+                {{ { sua: 'Đề nghị sửa thành: ', bo_sung: 'Đề nghị bổ sung: ', lam_ro: 'Đề nghị làm rõ: ', bo: 'Đề nghị bỏ nội dung này.' }[m.kieu] || '' }}{{ m.kieu === 'bo' ? '' : m.de_nghi_sua }}</div>
+              <p><b>Lý do:</b> {{ m.nhan_xet }}</p>
               <div v-if="m.can_cu" class="muted small"><Icon name="scale" :size="12" /> {{ m.can_cu }}</div>
             </div>
           </div>
@@ -213,6 +215,7 @@ const prec = computed(() => {
 const precTab = computed(() => (prec.value.length ? [{ id: 'tien-le', label: 'Tiền lệ của đơn vị', n: prec.value.length }] : []))
 const tabs = computed(() => {
   const k = t.value?.kind
+  if (k === 'tom_tat_nhieu') return [{ id: 'kq', label: 'Tóm tắt, so sánh' }]
   if (k === 'tom_tat') {
     const n = (a.value.assignments?.length || 0) + (a.value.deadlines?.length || 0)
     return [{ id: 'kq', label: 'Bản tóm tắt' }, ...(n ? [{ id: 'nhiem-vu', label: 'Nhiệm vụ, thời hạn', n }] : [])]

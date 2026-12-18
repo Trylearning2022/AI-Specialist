@@ -1,0 +1,20 @@
+# Hệ thống chạy trên máy chủ Linux: mọi tệp văn bản luôn xuống dòng kiểu LF, kể cả khi lấy mã về Windows
+# (core.autocrlf=true). Tệp CRLF làm hỏng script .sh ("$'\r': command not found") và thẻ ảnh Docker
+# ("ai-local/backend:1.7.0\r": invalid reference format) khi đóng gói.
+* text=auto eol=lf
+
+# Tệp nhị phân: không bao giờ chuyển đổi
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.woff binary
+*.woff2 binary
+*.docx binary
+*.doc  binary
+*.xlsx binary
+*.pdf  binary
+*.tar  binary
+*.gz   binary
+
+# Cấu hình riêng của VS Code trên máy dev (đã lưu CRLF): giữ nguyên
+.vscode/** -text

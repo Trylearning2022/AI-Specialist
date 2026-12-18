@@ -50,13 +50,10 @@ x-app-env: &app-env
   RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-60}
   RATE_LIMIT_CHAT_PER_MIN: ${RATE_LIMIT_CHAT_PER_MIN:-15}
   MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
-  TICKET_WEBHOOK_URL: ${TICKET_WEBHOOK_URL:-}
   ORCHESTRATOR_URL: http://orchestrator:8000
   SEARCH_URL: http://search:8000
   EXACT_URL: http://exact:8000
   INGEST_URL: http://ingest:8000
-  SUMMARY_URL: http://summary:8000
-  SUPPORT_URL: http://support:8000
   AUDIT_URL: http://audit:8000
   AGENT_URL: http://agent:8000
   # 1.3.0 – hồ sơ phần cứng, hỏi lại, bảo vệ ATTT, tác vụ dài, giám định dữ liệu, giám sát (aicommon/config.py)
@@ -69,6 +66,8 @@ x-app-env: &app-env
   AGENT_MAX_CRITERIA: ${AGENT_MAX_CRITERIA:-20}
   AGENT_PRECEDENTS: ${AGENT_PRECEDENTS:-2}
   AGENT_GOPY_MAX_PASSAGES: ${AGENT_GOPY_MAX_PASSAGES:-8}
+  AGENT_LLM_CONCURRENCY: ${AGENT_LLM_CONCURRENCY:-2}
+  LLM_MAIN_PARALLEL: ${LLM_MAIN_PARALLEL:-4}
   AGENT_GOPY_DEF_SIMILARITY: ${AGENT_GOPY_DEF_SIMILARITY:-0.5}
   AGENT_DRAFT_CTX: ${AGENT_DRAFT_CTX:-2500}
   SUMMARY_MAX_TOKENS: ${SUMMARY_MAX_TOKENS:-2500}
@@ -81,7 +80,7 @@ x-app-env: &app-env
   TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
 
 x-app: &app
-  image: ${IMG_APP:-ai-local/backend:1.6.0}
+  image: ${IMG_APP:-ai-local/backend:1.7.1}
   build: { context: ., dockerfile: backend/Dockerfile, args: { INSTALL_LIBREOFFICE: "${INSTALL_LIBREOFFICE:-0}", PIP_OFFLINE: "${PIP_OFFLINE:-0}" } }
   restart: unless-stopped
   environment: *app-env
@@ -152,7 +151,7 @@ services:
     depends_on: { postgres: { condition: service_healthy } }
 
   portal:
-    image: ${IMG_PORTAL:-ai-local/portal:1.6.0}
+    image: ${IMG_PORTAL:-ai-local/portal:1.7.1}
     build: { context: ., dockerfile: frontend/Dockerfile }
     restart: unless-stopped
     networks: [app]
@@ -161,6 +160,12 @@ services:
   gateway:
     <<: *app
     command: ["python", "-m", "uvicorn", "services.gateway.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers"]
+    environment:
+      <<: *app-env
+      # Quản trị tài khoản trên giao diện (1.6.0): chỉ gateway giữ tài khoản quản trị Keycloak
+      KC_ADMIN_URL: http://keycloak:8080/auth
+      KC_ADMIN_USER: ${KC_BOOTSTRAP_ADMIN_USERNAME:-kcadmin}
+      KC_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
     networks: [app, data]
 
   orchestrator:
@@ -188,19 +193,6 @@ services:
     command: ["celery", "-A", "aicommon.queue", "worker", "-Q", "ingest", "-c", "2", "-n", "ingest@%h", "--loglevel=INFO"]
     volumes: ["appdata:/data"]
     healthcheck: { disable: true }
-
-  summary:
-    <<: *app
-    command: ["python", "-m", "uvicorn", "services.summary.app:app", "--host", "0.0.0.0", "--port", "8000"]
-
-  summary-worker:
-    <<: *app
-    command: ["celery", "-A", "aicommon.queue", "worker", "-Q", "summary", "-c", "2", "-n", "summary@%h", "--loglevel=INFO"]
-    healthcheck: { disable: true }
-
-  support:
-    <<: *app
-    command: ["python", "-m", "uvicorn", "services.support.app:app", "--host", "0.0.0.0", "--port", "8000"]
 
   audit:
     <<: *app

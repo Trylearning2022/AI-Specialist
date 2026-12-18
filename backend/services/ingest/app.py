@@ -9,12 +9,14 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from aicommon import sysconf
 from aicommon.app import create_app
 from aicommon.audit import emit
 from aicommon.config import get_settings
 from aicommon.db import init_db, session, utcnow
 from aicommon.internal import ServiceError, SyncSvc, as_http
 from aicommon.markdown import dump_frontmatter, insert_ids, slugify, split_frontmatter
+from aicommon.authz import category
 from aicommon.security import UserCtx, can_access, current_user, require
 
 from . import batch as BT
@@ -24,6 +26,8 @@ from .registry import DOCS
 app = create_app("ingest")
 S = get_settings()
 ORIG = Path(S.data_dir) / "originals"
+# Kho Mật (1.6.0): tệp gốc của tài liệu Mật lưu thư mục RIÊNG (sao lưu, phân quyền hệ điều hành, xóa có thể tách riêng)
+ORIG_MAT = Path(S.data_dir) / "mat" / "originals"
 search_svc = SyncSvc(S.search_url)
 exact_svc = SyncSvc(S.exact_url)
 # Nhóm tài liệu (trường "nhom"): phân biệt kho văn bản đơn vị đã ban hành với tài liệu tham khảo khác
@@ -39,6 +43,7 @@ LOAI_PREFIX = {"quyet_dinh": "QD", "thong_tu": "TT", "nghi_dinh": "ND", "quy_din
 @app.on_event("startup")
 def _startup():
     ORIG.mkdir(parents=True, exist_ok=True)
+    ORIG_MAT.mkdir(parents=True, exist_ok=True)
     DOCS.mkdir(parents=True, exist_ok=True)
     init_db()
 
@@ -58,12 +63,32 @@ def _job_out(j: Job, full: bool = False) -> dict:
     return d
 
 
+def upload_category(meta: dict) -> str:
+    """Danh mục đích của tài liệu nạp lên (để kiểm tra quyền nạp theo danh mục)."""
+    return category("B" if meta.get("de_xuat_luong") == "B" else "A", meta.get("nhom", ""), meta.get("loai", ""))
+
+
 def _check_meta(meta: dict, user: UserCtx):
     dm = int(meta.get("do_mat", 0) or 0)
     if dm > S.system_max_clearance:
         raise HTTPException(422, "Độ mật vượt cấp độ hệ thống được phép xử lý – không được nạp")
-    if dm > user.clearance:
-        raise HTTPException(403, "Không được nạp tài liệu có độ mật cao hơn quyền của người dùng")
+    if dm > user.effective_clearance:
+        raise HTTPException(403, "Không được nạp tài liệu có độ mật cao hơn cấp độ được cấp (cần quyền truy cập kho Mật)")
+    cat = upload_category(meta)
+    if not user.nap_ok(cat):
+        raise HTTPException(403, "Tài khoản không được cấp quyền nạp tài liệu vào danh mục này")
+
+
+def _visible_job(j: Job, user: UserCtx) -> bool:
+    """Tác vụ nạp xem được: độ mật không vượt cấp độ hiệu lực (kể cả của chính người nạp – văn bản bị nâng độ mật khi
+    phát hiện ký hiệu M); cán bộ kiểm duyệt: thêm điều kiện đơn vị, danh mục."""
+    m = j.meta or {}
+    if int(m.get("do_mat", 0) or 0) > user.effective_clearance:
+        return False
+    if j.uploader == user.username:
+        return True
+    return user.has("reviewer", "admin") and can_access(user, int(m.get("do_mat", 0) or 0), m.get("don_vi")) \
+        and user.cat_ok(upload_category(m))
 
 
 # ---------------- Tác vụ nạp ----------------
@@ -108,7 +133,7 @@ async def upload(file: UploadFile = File(...), do_mat: int = Form(0), don_vi: st
                   meta=meta, warnings=[f"Tệp trùng hoàn toàn với tài liệu đã có: {dup.doc_id}"] if dup else [])
         s.add(job)
         s.flush()
-        p = ORIG / f"{job.id}{Path(name).suffix.lower()}"
+        p = (ORIG_MAT if int(meta.get("do_mat", 0) or 0) >= 1 else ORIG) / f"{job.id}{Path(name).suffix.lower()}"
         p.write_bytes(data)
         job.original_path = str(p)
         jid = job.id
@@ -229,16 +254,13 @@ def jobs(status: str | None = None, mine: bool = False, user: UserCtx = Depends(
             q = q.where(Job.status == status)
         if mine or not user.has("reviewer", "admin"):
             q = q.where(Job.uploader == user.username)
-        return [_job_out(j) for j in s.scalars(q)]
+        return [_job_out(j) for j in s.scalars(q) if _visible_job(j, user)]
 
 
 def _get_job(s, jid: str, user: UserCtx) -> Job:
     j = s.get(Job, jid)
-    if not j or (j.uploader != user.username and not user.has("reviewer", "admin")):
+    if not j or not _visible_job(j, user):
         raise HTTPException(404, "Không tìm thấy tác vụ")
-    if user.has("reviewer", "admin") and j.uploader != user.username:
-        if not can_access(user, int(j.meta.get("do_mat", 0) or 0), j.meta.get("don_vi")):
-            raise HTTPException(403, "Không có quyền với tài liệu này")
     return j
 
 
@@ -303,6 +325,19 @@ _doc_id_a = BT.doc_id_a
 class Approve(BaseModel):
     track: str = Field(pattern="^(A|B)$")
     doc_id: str | None = None
+    # Quản trị hệ thống: duyệt hoàn tất văn bản chuẩn trong một lần (gộp cấp 1 và cấp 2) khi đang bật duyệt hai bước
+    hoan_tat: bool = False
+
+
+def is_sysadmin(user: UserCtx) -> bool:
+    """Quản trị hệ thống (quyền "quan_tri") được duyệt tài liệu ở mọi bước."""
+    return user.can("quan_tri")
+
+
+@app.get("/review-config")
+def review_config(user: UserCtx = Depends(current_user)):
+    """Quy trình duyệt hiện hành – giao diện kiểm duyệt hiển thị nút phù hợp."""
+    return {"duyet_2_buoc": bool(sysconf.get("duyet_2_buoc")), "quan_tri": is_sysadmin(user)}
 
 
 @app.post("/jobs/{jid}/approve")
@@ -310,33 +345,50 @@ def approve(jid: str, req: Approve, user: UserCtx = Depends(require("reviewer", 
     """Duyệt tài liệu. Kiểm tra quyền, điều kiện duyệt ngay tại đây; phần nặng (sinh vector, lập chỉ mục, ghi kho
     Git văn bản chuẩn) chạy ở tiến trình nền (worker.approve_job) – trạng thái chuyển "dang_duyet", giao diện thăm dò
     tới khi "da_duyet" hoặc báo lỗi. Tránh giữ yêu cầu HTTP hàng phút với tài liệu dài trên CPU (hết thời gian chờ,
-    kết nối bị ngắt giữa chừng)."""
+    kết nối bị ngắt giữa chừng).
+
+    Văn bản chuẩn (Luồng B): bật duyệt hai bước (cấu hình duyet_2_buoc trên Quản trị) → cấp 1 rồi cấp 2 do hai cán bộ
+    khác nhau; tắt → duyệt một lần. Quản trị hệ thống được duyệt ở mọi bước (kể cả cấp 2 sau khi tự duyệt cấp 1, hoặc
+    hoan_tat để gộp hai cấp), mọi lượt duyệt của quản trị ghi kiểm toán."""
+    admin = is_sysadmin(user)
+    two = bool(sysconf.get("duyet_2_buoc"))
     with session() as s:
         j = _get_job(s, jid, user)
         if j.status == DANG_DUYET:
             raise HTTPException(409, "Tài liệu đang được ghi vào kho, vui lòng chờ")
         if j.status not in (CHO_DUYET, CHO_DUYET_CAP_2):
             raise HTTPException(409, f"Tác vụ ở trạng thái {j.status}, không duyệt được")
+        if req.hoan_tat and not admin:
+            raise HTTPException(403, "Chỉ quản trị hệ thống được duyệt hoàn tất trong một lần")
         meta = {k: v for k, v in j.meta.items() if not k.startswith("_")}
         if req.track == "A":
-            if j.status == CHO_DUYET_CAP_2:
+            if j.status == CHO_DUYET_CAP_2 and not admin:
                 raise HTTPException(409, "Tài liệu đang chờ duyệt cấp 2 Luồng B")
             doc_id = req.doc_id or j.doc_id or _doc_id_a(meta, j.id)
             md = dump_frontmatter({"id": doc_id, **meta, "nguoi_duyet": user.username}, split_frontmatter(j.markdown)[1])
             pending = {"track": "A", "doc_id": doc_id, "md": md, "meta": meta, "from": j.status}
         else:
+            if int(meta.get("do_mat", 0) or 0) >= 1:
+                raise HTTPException(422, "Tài liệu Mật lưu tại kho Mật (duyệt Luồng A), không đưa vào kho Git văn bản chuẩn")
             # Luồng B: bắt buộc duyệt hai cấp bởi hai cán bộ khác nhau
             missing = [k for k in ("so_hieu", "ten") if not meta.get(k)]
             if missing:
                 raise HTTPException(422, f"Văn bản chuẩn cần đủ thông tin: {', '.join(missing)}")
             if j.status == CHO_DUYET:
-                j.approvals = [{"user": user.username, "at": utcnow().isoformat(), "track": "B"}]
-                j.status, j.target = CHO_DUYET_CAP_2, "B"
+                one_shot = not two or req.hoan_tat
+                j.approvals = [{"user": user.username, "at": utcnow().isoformat(), "track": "B",
+                                **({"buoc": "hoan_tat" if two else "mot_buoc"} if one_shot else {})}]
                 j.doc_id = req.doc_id or j.doc_id or _doc_id_b(meta, j.id)
-                emit(user.username, "ingest.approve_l1", jid, {"track": "B", "doc_id": j.doc_id})
-                return _job_out(j)
-            if any(a["user"] == user.username for a in j.approvals):
-                raise HTTPException(409, "Duyệt cấp 2 phải do cán bộ khác với người duyệt cấp 1 thực hiện")
+                if not one_shot:
+                    j.status, j.target = CHO_DUYET_CAP_2, "B"
+                    emit(user.username, "ingest.approve_l1", jid, {"track": "B", "doc_id": j.doc_id})
+                    return _job_out(j)
+                emit(user.username, "ingest.approve_one_step", jid,
+                     {"track": "B", "doc_id": j.doc_id, "ly_do": "quan_tri_hoan_tat" if two else "tat_duyet_2_buoc"})
+            elif two and any(a["user"] == user.username for a in j.approvals):
+                if not admin:
+                    raise HTTPException(409, "Duyệt cấp 2 phải do cán bộ khác với người duyệt cấp 1 thực hiện")
+                emit(user.username, "ingest.approve_admin_l2", jid, {"track": "B", "doc_id": j.doc_id})
             doc_id = j.doc_id or _doc_id_b(meta, j.id)
             fm = {"id": doc_id, "so_hieu": meta.get("so_hieu"), "ten": meta.get("ten"), "loai": meta.get("loai", "khac"),
                   "co_quan_ban_hanh": meta.get("co_quan_ban_hanh", ""), "ngay_ban_hanh": meta.get("ngay_ban_hanh", ""),
@@ -388,7 +440,8 @@ def _doc_visible(d: Document, user: UserCtx) -> bool:
 
 
 @app.get("/documents")
-def documents(q: str = "", loai: str = "", track: str = "", nhom: str = "", user: UserCtx = Depends(current_user)):
+def documents(q: str = "", loai: str = "", track: str = "", nhom: str = "", mat: int = -1,
+              user: UserCtx = Depends(current_user)):
     """loai: một hoặc nhiều loại, phân cách dấu phẩy. nhom (1.6.0, Kho dữ liệu theo danh mục): van_ban_di – kho văn bản
     tham mưu; khac – mọi tài liệu không thuộc kho văn bản tham mưu."""
     nhom_col = func.coalesce(Job.meta["nhom"].as_string(), "")
@@ -403,20 +456,26 @@ def documents(q: str = "", loai: str = "", track: str = "", nhom: str = "", user
             stmt = stmt.where(nhom_col != "van_ban_di")
         elif nhom:
             stmt = stmt.where(nhom_col == nhom)
+        if mat == 1:  # kho Mật (1.6.0)
+            stmt = stmt.where(Document.do_mat >= 1)
+        elif mat == 0:
+            stmt = stmt.where(Document.do_mat == 0)
         if q:
             like = f"%{q}%"
             stmt = stmt.where(Document.title.ilike(like) | Document.so_hieu.ilike(like) | Document.doc_id.ilike(like))
         return [{"doc_id": d.doc_id, "track": d.track, "title": d.title, "so_hieu": d.so_hieu, "loai": d.loai,
                  "do_mat": d.do_mat, "don_vi": d.don_vi, "ngay_ban_hanh": d.ngay_ban_hanh, "nhom": n or "",
                  "trang_thai": d.trang_thai, "version": d.version, "commit": d.commit, "updated_at": d.updated_at}
-                for d, n in s.execute(stmt) if _doc_visible(d, user)]
+                for d, n in s.execute(stmt) if _doc_visible(d, user) and user.cat_ok(category(d.track, n or "", d.loai))]
 
 
 @app.get("/documents/{doc_id}/markdown", response_class=PlainTextResponse)
 def doc_markdown(doc_id: str, user: UserCtx = Depends(current_user)):
     with session() as s:
         d = s.get(Document, doc_id)
-        if not d or not _doc_visible(d, user):
+        j = s.get(Job, d.job_id) if d and d.job_id else None
+        if not d or not _doc_visible(d, user) or \
+                not user.cat_ok(category(d.track, ((j.meta if j else {}) or {}).get("nhom", ""), d.loai)):
             raise HTTPException(404, "Không tìm thấy tài liệu hoặc không có quyền truy cập")
         return Path(d.path).read_text(encoding="utf-8")
 

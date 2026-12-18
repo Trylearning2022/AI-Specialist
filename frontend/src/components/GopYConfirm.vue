@@ -4,7 +4,7 @@
   <div class="card gy">
     <div class="row"><h3 class="grow">Duyệt ý kiến tham gia dự thảo</h3>
       <button class="btn" :disabled="busy" @click="submit"><Icon name="check" :size="15" /> Xác nhận, hoàn thiện công văn</button></div>
-    <p class="muted small">Kết cấu công văn: <b>1. Căn cứ</b> → <b>2. Nội dung tham gia ý kiến</b> (ý kiến chung + ý kiến cụ thể theo khía cạnh)
+    <p class="muted small">Kết cấu công văn: <b>1. Căn cứ</b> → <b>2. Nội dung tham gia ý kiến</b> (ý kiến chung + đề nghị sửa trực tiếp từng nội dung, theo thứ tự điều, khoản, kèm lý do)
       → <b>3. Đề xuất, kiến nghị</b> (nếu có). Bỏ chọn ý kiến không phù hợp; sửa trực tiếp nội dung.</p>
 
     <label class="gy-lbl">2.1. Ý kiến chung<textarea v-model="g.y_kien_chung" rows="2" class="field" /></label>
@@ -24,9 +24,16 @@
         <span class="grow" />
         <input v-model="m.vi_tri" class="gy-pos" placeholder="Vị trí (khoản, điều)" />
       </div>
-      <blockquote v-if="m.trich" class="small">{{ m.trich }}</blockquote>
-      <textarea v-model="m.nhan_xet" rows="2" class="field" placeholder="Nhận xét" />
-      <textarea v-model="m.de_nghi_sua" rows="2" class="field" placeholder="Đề nghị sửa thành / bổ sung…" />
+      <details v-if="m.trich && m.trich !== m.du_thao" class="small muted"><summary>Đoạn dự thảo</summary>{{ m.trich }}</details>
+      <div class="gy-edit">
+        <select v-model="m.kieu" class="gy-kieu">
+          <option value="sua">Đề nghị sửa thành</option><option value="bo_sung">Đề nghị bổ sung</option>
+          <option value="bo">Đề nghị bỏ</option><option value="lam_ro">Đề nghị làm rõ</option><option value="de_nghi">Đề nghị khác</option></select>
+        <textarea v-if="m.kieu !== 'bo_sung'" v-model="m.du_thao" rows="2" class="field gy-old" placeholder="Câu chữ dự thảo cần sửa (nguyên văn)" />
+        <textarea v-if="m.kieu !== 'bo'" v-model="m.de_nghi_sua" rows="2" class="field gy-new"
+                  :placeholder="m.kieu === 'sua' ? 'Câu chữ thay thế, viết sẵn để đưa thẳng vào dự thảo' : 'Nội dung đề nghị'" />
+      </div>
+      <textarea v-model="m.nhan_xet" rows="3" class="field" placeholder="Lý do: phân tích, căn cứ, quan điểm của đơn vị" />
       <input v-model="m.can_cu" class="field" placeholder="Căn cứ (điều, khoản)" />
       <div v-if="m.nguon_tra_cuu?.length" class="muted small"><Icon name="scale" :size="12" /> Tra cứu:
         {{ m.nguon_tra_cuu.map((x) => [x.vi_tri, x.so_hieu || x.title].filter(Boolean).join(' ')).join('; ') }}</div>
@@ -71,7 +78,8 @@ const emit = defineEmits(['done'])
 const NAME = { thuat_ngu: 'Thuật ngữ', can_cu: 'Căn cứ pháp lý', nhiem_vu: 'Nhiệm vụ của ngành', ky_thuat: 'Kỹ thuật', khac: 'Khác' }
 const SEVL = { cao: 'Mức độ cao', trung_binh: 'Trung bình', thap: 'Thấp' }
 const g = reactive({ y_kien_chung: props.payload.y_kien_chung || '', kien_nghi: [...(props.payload.kien_nghi || [])],
-  muc: (props.payload.muc || []).map((m) => ({ ...m, chon: m.chon !== false })) })
+  muc: (props.payload.muc || []).map((m) => ({ ...m, chon: m.chon !== false,
+    kieu: m.kieu || (/^\s*Đề nghị/.test(m.de_nghi_sua || '') ? 'de_nghi' : 'sua'), du_thao: m.du_thao ?? '' })) })
 const filter = ref(''), busy = ref(false)
 const kinds = computed(() => [{ id: '', ten: 'Tất cả', n: g.muc.length },
   ...Object.keys(NAME).filter((k) => g.muc.some((m) => m.khia_canh === k)).map((k) => ({ id: k, ten: NAME[k], n: g.muc.filter((m) => m.khia_canh === k).length }))])
@@ -80,7 +88,7 @@ const chosen = computed(() => g.muc.filter((m) => m.chon).length)
 const lech = computed(() => g.muc.filter((m) => m.chon && m.lech_tien_le).length)
 
 function add() {
-  g.muc.push({ id: 'u' + Date.now(), khia_canh: filter.value || 'khac', vi_tri: '', trich: '', nhan_xet: '', de_nghi_sua: '',
+  g.muc.push({ id: 'u' + Date.now(), khia_canh: filter.value || 'khac', vi_tri: '', trich: '', kieu: 'sua', du_thao: '', nhan_xet: '', de_nghi_sua: '',
     can_cu: '', muc_do: 'trung_binh', boi: 'nguoi_dung', chon: true })
 }
 async function submit() {
@@ -95,15 +103,20 @@ async function submit() {
 
 <style scoped>
 .gy-lbl { display: block; margin: .6rem 0; font-weight: 600 }
-.gy-item { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 8px; padding: .6rem .7rem; margin: .5rem 0; display: grid; gap: .35rem }
+.gy-item { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; padding: .6rem .7rem; margin: .5rem 0; display: grid; gap: .35rem }
 .gy-item.cao { border-left-color: var(--err, #c0392b) }
 .gy-item.trung_binh { border-left-color: var(--warn, #d68910) }
 .gy-item.off { opacity: .5 }
 .gy-pos { max-width: 16rem; font-size: .85rem }
 .gy-prec { margin-top: 1rem }
+.gy-edit { display: grid; gap: .35rem; grid-template-columns: 1fr 1fr }
+.gy-kieu { grid-column: 1 / -1; max-width: 14rem }
+.gy-old { background: var(--err-soft) }
+.gy-new { background: var(--ok-soft) }
+@media (max-width: 760px) { .gy-edit { grid-template-columns: 1fr } }
 .gy-tl { background: var(--surface-2); border-radius: 6px; padding: .35rem .6rem; border-left: 3px solid var(--ok, #2e7d32) }
 .gy-tl.lech { border-left-color: var(--err, #c0392b) }
 .gy-tl ul { margin: .25rem 0 0 1rem; padding: 0 }
 h4 { margin: 1rem 0 .4rem }
-blockquote { margin: 0; padding: .3rem .6rem; border-left: 3px solid var(--border); color: var(--muted) }
+blockquote { margin: 0; padding: .3rem .6rem; border-left: 3px solid var(--line); color: var(--muted) }
 </style>

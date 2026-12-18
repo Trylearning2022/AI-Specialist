@@ -239,5 +239,5 @@ def cards_for(user, doc_ids: list[str]) -> list[dict]:
     with session() as s:
         rows = s.scalars(select(KnowledgeCard).where(KnowledgeCard.doc_id.in_(doc_ids), KnowledgeCard.status == THE_XONG,
                                                      KnowledgeCard.khong_dung.is_(False), KnowledgeCard.ban_nhap.is_(False)))
-        by = {c.doc_id: card_out(c) for c in rows if can_access(user, c.do_mat, c.don_vi)}
+        by = {c.doc_id: card_out(c) for c in rows if can_access(user, c.do_mat, c.don_vi) and user.cat_ok("tham_muu")}
     return [by[i] for i in doc_ids if i in by]

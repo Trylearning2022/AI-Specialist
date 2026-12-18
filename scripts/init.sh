@@ -31,7 +31,8 @@ fi
 [ $missing -eq 0 ] || { echo "Đặt tệp mô hình vào thư mục models/ (xem models/README.md) rồi chạy lại."; exit 1; }
 
 RR=""; [ -z "${RERANK_URL:-}" ] && RR="--scale rerank=0"
-docker compose $PROFILES up -d --no-build $RR
+# --remove-orphans: gỡ container của dịch vụ đã bỏ ở bản mới (1.6.0: summary, summary-worker, support)
+docker compose $PROFILES up -d --no-build --remove-orphans $RR
 echo "Đang chờ hệ thống sẵn sàng (lần đầu có thể mất vài phút do nạp mô hình)…"
 for i in $(seq 1 120); do
   if docker compose exec -T gateway curl -fsS http://localhost:8000/api/health 2>/dev/null | grep -q '"status":"ok"'; then

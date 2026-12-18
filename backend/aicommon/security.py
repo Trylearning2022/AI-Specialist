@@ -27,9 +27,28 @@ class UserCtx(BaseModel):
     roles: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     clearance: int = 0
+    # 1.6.0 – phân quyền (aicommon/authz.py), do gateway tính: quyền chức năng; danh mục dữ liệu được xem, được nạp
+    # (rỗng = mọi danh mục); phòng ban. perms rỗng: ngữ cảnh kiểu cũ → quyền mặc định theo roles.
+    perms: list[str] = Field(default_factory=list)
+    cats: list[str] = Field(default_factory=list)
+    nap: list[str] = Field(default_factory=list)
+    phong_ban: str = ""
+    phong_ban_ten: str = ""   # tên phòng ban – mặc định "đơn vị soạn" của văn bản tham mưu
 
     def has(self, *roles: str) -> bool:
         return any(r in self.roles for r in roles)
+
+    def can(self, perm: str) -> bool:
+        from .authz import legacy_perms
+        return perm in (self.perms or legacy_perms(self.roles))
+
+    def cat_ok(self, cat: str) -> bool:
+        """Được xem danh mục dữ liệu này."""
+        return not self.cats or cat in self.cats
+
+    def nap_ok(self, cat: str) -> bool:
+        """Được nạp tài liệu vào danh mục này."""
+        return self.can("du_lieu_nap") and (not self.nap or cat in self.nap)
 
     @property
     def effective_clearance(self) -> int:
@@ -93,6 +112,24 @@ def require(*roles: str):
     def dep(user: UserCtx = Depends(current_user)) -> UserCtx:
         if not user.has(*roles):
             raise HTTPException(403, "Không đủ quyền thực hiện")
+        return user
+    return dep
+
+
+def require_perm(*perms: str):
+    """Cần ít nhất một trong các quyền chức năng (aicommon/authz.PERMS)."""
+    def dep(user: UserCtx = Depends(current_user)) -> UserCtx:
+        if not any(user.can(p) for p in perms):
+            raise HTTPException(403, "Tài khoản chưa được cấp quyền sử dụng chức năng này")
+        return user
+    return dep
+
+
+def require_cat(cat: str):
+    """Cần quyền xem danh mục dữ liệu (ví dụ "chuan": kho văn bản chuẩn)."""
+    def dep(user: UserCtx = Depends(current_user)) -> UserCtx:
+        if not user.cat_ok(cat):
+            raise HTTPException(403, "Tài khoản không được cấp quyền xem danh mục dữ liệu này")
         return user
     return dep
 

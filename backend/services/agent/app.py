@@ -163,7 +163,7 @@ def _gopy_catalog() -> dict:
 async def upload(file: UploadFile = File(...), do_mat: int = Form(0), user: UserCtx = Depends(current_user)):
     if do_mat > S.system_max_clearance:
         raise HTTPException(422, "Độ mật vượt cấp độ hệ thống được phép xử lý")
-    if do_mat > user.clearance:
+    if do_mat > user.effective_clearance:
         raise HTTPException(403, "Không được xử lý tài liệu có độ mật cao hơn quyền của người dùng")
     data = await file.read()
     if len(data) > S.max_upload_mb * 1024 * 1024:
@@ -194,7 +194,7 @@ def _uploads(ids: list[str], user: UserCtx) -> list[dict]:
 
 # ---------------------------------------------------------------- tác vụ
 class CreateTask(BaseModel):
-    kind: str = Field(pattern="^(tom_tat|phan_tich|soan_thao|gop_y|tong_hop)$")
+    kind: str = Field(pattern="^(tom_tat|tom_tat_nhieu|phan_tich|soan_thao|gop_y|tong_hop)$")
     title: str = Field("", max_length=300)
     input: dict = Field(default_factory=dict)
     conversation_id: str = ""
@@ -207,8 +207,9 @@ def _out(t: Task, full: bool = False) -> dict:
          "finished_at": t.finished_at, "conversation_id": t.conversation_id}
     if full:
         inp = {k: v for k, v in (t.input or {}).items() if k not in ("path", "text")}
-        if inp.get("uploads"):
-            inp["uploads"] = [{"filename": u["filename"]} for u in inp["uploads"]]
+        for key in ("uploads", "ref_uploads", "chinh"):
+            if inp.get(key):
+                inp[key] = [{"filename": u["filename"]} for u in inp[key]]
         if isinstance(inp.get("mau"), dict):
             inp["mau"] = {"filename": inp["mau"].get("filename", "")}
         d.update(input=inp, result=t.result, artifacts=t.artifacts, log=t.log,
@@ -225,7 +226,14 @@ def _out(t: Task, full: bool = False) -> dict:
     return d
 
 
+# 1.6.0: quyền chức năng cần có theo loại tác vụ (aicommon/authz.PERMS)
+KIND_PERM = {"tom_tat": "tom_tat", "tom_tat_nhieu": "tom_tat", "phan_tich": "tom_tat", "soan_thao": "soan_thao",
+             "gop_y": "soan_thao", "tong_hop": "tong_hop"}
+
+
 def create_task(req: CreateTask, user: UserCtx) -> dict:
+    if not user.can(KIND_PERM.get(req.kind, req.kind)):
+        raise HTTPException(403, "Tài khoản chưa được cấp quyền sử dụng chức năng này")
     inp = dict(req.input)
     if req.kind == "gop_y":
         # Bí danh (API 1.4.0, trò chuyện): tham gia ý kiến là một HÌNH THỨC của Công văn trong phân hệ soạn thảo
@@ -244,6 +252,14 @@ def create_task(req: CreateTask, user: UserCtx) -> dict:
             title = req.title or f"{ten} văn bản dán trực tiếp"
         else:
             raise HTTPException(400, "Cần chọn tệp, tài liệu trong kho hoặc dán nội dung văn bản (≥ 80 ký tự)")
+    elif req.kind == "tom_tat_nhieu":  # 1.6.0: tóm tắt từng văn bản rồi so sánh giống, khác
+        inp["uploads"] = _uploads(inp.pop("upload_ids", []) or [], user)
+        inp["doc_ids"] = [str(x) for x in inp.get("doc_ids") or []]
+        n = len(inp["uploads"]) + len(inp["doc_ids"])
+        if not 2 <= n <= 10:
+            raise HTTPException(400, "Cần từ 2 đến 10 văn bản để tóm tắt và so sánh")
+        inp["yeu_cau"] = str(inp.get("yeu_cau") or "")[:500]
+        title = req.title or f"Tóm tắt, so sánh {n} văn bản: " + ", ".join(u["filename"] for u in inp["uploads"][:3])[:200]
     elif req.kind == "soan_thao":
         tpl = get_draft_template(inp.get("mau", ""))
         if not tpl:
@@ -256,11 +272,20 @@ def create_task(req: CreateTask, user: UserCtx) -> dict:
                 raise HTTPException(400, f"Mẫu “{tpl['ten_loai']}” không hỗ trợ hình thức tham gia ý kiến dự thảo")
             title = req.title or _gopy_input(inp, user)
         else:
-            inp.pop("che_do", None)
-            if len(inp.get("chu_de", "").strip()) < 5:
-                raise HTTPException(400, "Cần nêu chủ đề văn bản (ít nhất 5 ký tự)")
-            inp["uploads"] = _uploads(inp.pop("upload_ids", []) or [], user)
-            title = req.title or f"{tpl['ten_loai']}: {inp['chu_de'][:200]}"
+            if inp.get("che_do") not in tpl["che_do"]:
+                inp.pop("che_do", None)
+            # 1.6.0 – Xử lý công văn: văn bản cần xử lý (chinh_ids: công văn đến, tài liệu về chủ đề) + tài liệu tham
+            # khảo thêm (upload_ids, ref_upload_ids, doc_ids); chủ đề rút ra từ văn bản nếu người dùng không nêu
+            inp["chinh"] = _uploads(inp.pop("chinh_ids", []) or [], user)
+            inp["uploads"] = _uploads((inp.pop("upload_ids", []) or []) + (inp.pop("ref_upload_ids", []) or []), user)
+            chu_de = (inp.get("chu_de") or "").strip()
+            inp["chu_de_nguoi_dung"] = chu_de
+            if len(chu_de) < 5 and not inp["chinh"] and len((inp.get("yeu_cau_them") or "").strip()) < 5:
+                raise HTTPException(400, "Cần nạp văn bản cần xử lý hoặc nêu chủ đề, yêu cầu (ít nhất 5 ký tự)")
+            inp["don_vi"] = inp.get("don_vi") or user.phong_ban_ten
+            title = req.title or (f"{tpl['ten_loai']}: {chu_de[:200]}" if len(chu_de) >= 5 else
+                                  f"{tpl['ten_loai']}: " + (inp["chinh"][0]["filename"] if inp["chinh"]
+                                                            else inp["yeu_cau_them"].strip()[:200]))
     else:
         # 1.6.0: mẫu báo cáo do người dùng đưa lên (mau_upload_id), hoặc mẫu có sẵn (skill), hoặc không có mẫu
         # (hệ thống đề xuất bố cục)
@@ -341,13 +366,14 @@ class Confirm(BaseModel):
 
 def _clean_gopy(g: dict) -> dict:
     """Chuẩn hóa danh sách ý kiến người dùng đã chọn, sửa (giới hạn độ dài, chỉ giữ trường hợp lệ)."""
-    keep = ("id", "khia_canh", "vi_tri", "trich", "nhan_xet", "de_nghi_sua", "can_cu", "muc_do", "boi", "nguon_tra_cuu")
+    keep = ("id", "khia_canh", "vi_tri", "trich", "kieu", "du_thao", "nhan_xet", "de_nghi_sua", "can_cu", "muc_do", "boi",
+            "nguon_tra_cuu", "tien_le", "lech_tien_le")
     muc = []
     for m in (g.get("muc") or [])[:80]:
         if not isinstance(m, dict) or not str(m.get("nhan_xet", "")).strip():
             continue
         x = {k: m.get(k) for k in keep if k in m}
-        for k in ("vi_tri", "trich", "nhan_xet", "de_nghi_sua", "can_cu"):
+        for k in ("vi_tri", "trich", "du_thao", "nhan_xet", "de_nghi_sua", "can_cu"):
             x[k] = str(x.get(k) or "").strip()[:1500]
         x["chon"] = bool(m.get("chon", True))
         x["khia_canh"] = str(x.get("khia_canh") or "khac")
@@ -465,6 +491,10 @@ def _gopy_input(inp: dict, user: UserCtx) -> str:
         inp.pop("cv_upload_id", None)
     ups += _uploads(inp.pop("upload_ids", []) or [], user)
     inp["uploads"] = ups
+    # tài liệu tham khảo thêm (1.6.0): căn cứ lập luận khi rà soát dự thảo
+    inp["ref_uploads"] = _uploads(inp.pop("ref_upload_ids", []) or [], user)
+    inp["ref_doc_ids"] = [str(x) for x in inp.get("ref_doc_ids") or []]
+    inp["don_vi"] = inp.get("don_vi") or user.phong_ban_ten or "Đơn vị"
     if not ups and not inp.get("doc_ids"):
         raise HTTPException(400, "Cần tải lên dự thảo văn bản cần tham gia ý kiến")
     name = inp.get("ten_du_thao") or next((u["filename"] for u in ups if u.get("role") == "du_thao"),
@@ -676,7 +706,7 @@ def cards_list(status: str = "", co_quan: str = "", chu_de: str = "", loai: str 
     from .models import KnowledgeCard as K
     with session() as s:
         stmt = _card_filter(select(K), status, co_quan, chu_de, loai, q).order_by(K.ngay_ban_hanh.desc(), K.doc_id)
-        rows = [c for c in s.scalars(stmt) if can_access(user, c.do_mat, c.don_vi)]
+        rows = [c for c in s.scalars(stmt) if can_access(user, c.do_mat, c.don_vi)] if user.cat_ok("tham_muu") else []
         # danh sách cơ quan, chủ đề, loại để giao diện dựng bộ lọc (chỉ trong phạm vi người dùng được xem)
         facet_rows = s.execute(_card_filter(select(K.co_quan_lien_quan, K.chu_de, K.loai, K.do_mat, K.don_vi), "", "", "", "", "")).all()
         vis = [r for r in facet_rows if can_access(user, r.do_mat, r.don_vi)]
@@ -714,7 +744,7 @@ def _get_card(s, doc_id: str, user: UserCtx):
 
     from .models import KnowledgeCard as K
     c = s.get(K, doc_id)
-    if not c or not can_access(user, c.do_mat, c.don_vi):
+    if not c or not can_access(user, c.do_mat, c.don_vi) or not user.cat_ok("tham_muu"):
         raise HTTPException(404, "Không tìm thấy thẻ tri thức")
     return c
 

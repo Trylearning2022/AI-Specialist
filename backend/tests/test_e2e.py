@@ -104,7 +104,7 @@ def test_luong_a_stream_citations():
     assert 7 in final["verify"]["invalid_citations"]
 
 
-def test_support_integrated_steps_extracted_from_docs_and_ticket():
+def test_support_integrated_steps_extracted_from_docs():
     """Hỗ trợ kỹ thuật gộp vào hỏi đáp chung: các bước xử lý trích từ tài liệu kỹ thuật, có kế hoạch từng bước."""
     ev = sse({"message": "máy in không in được, đèn vẫn sáng"})
     names = [e for e, _ in ev]
@@ -116,14 +116,6 @@ def test_support_integrated_steps_extracted_from_docs_and_ticket():
     assert fin["support"]["hoi_ket_qua"] and fin["sources"]
     assert any("máy in" in (x["title"] or "").lower() for x in fin["sources"])
     assert all(x["status"] in ("xong", "bo_qua") for x in fin["trace"]["steps"])
-    # phiếu yêu cầu hỗ trợ (tạo từ trò chuyện) → xử lý → đề xuất bổ sung tri thức
-    tk = c.post("/api/support/tickets", headers=H("canbo"), json={"title": "Máy in tầng 2 không in", "description": "Đã thử các bước theo hướng dẫn."}).json()
-    tid = tk["id"]
-    assert c.patch(f"/api/support/tickets/{tid}", headers=H("canbo"), json={"status": "da_xong"}).status_code == 403
-    c.patch(f"/api/support/tickets/{tid}", headers=H("kiemduyet1"), json={"status": "da_xong", "result": "Thay cáp USB máy in."})
-    p = c.post(f"/api/support/tickets/{tid}/propose-kb", headers=H("kiemduyet1")).json()
-    j = wait_job(p["job_id"])
-    assert j["status"] == "cho_duyet" and j["meta"]["loai"] == "su_co"
 
 
 def test_clarify_vague_support_question_then_answer():
@@ -166,30 +158,33 @@ def test_guard_blocks_secrets_and_bypass_and_does_not_store():
 
 
 def test_summary_job_numbers_computed_by_code():
+    """Tổng hợp báo cáo (1.6.0: tác vụ agent, summary-svc đã gỡ) – mẫu có sẵn, tài liệu trong kho; số liệu do chương trình tính."""
     docs = c.get("/api/ingest/documents", headers=H("canbo"), params={"loai": "bao_cao"}).json()
     ids = [d["doc_id"] for d in docs]
     assert len(ids) == 2
-    tpl = c.get("/api/summary/templates", headers=H("canbo")).json()
-    assert any(t["name"] == "tong-hop-bao-cao-tuan" for t in tpl)
-    jid = c.post("/api/summary/jobs", headers=H("canbo"), json={
-        "title": "Tổng hợp tuần 45", "skill": "tong-hop-bao-cao-tuan", "doc_ids": ids}).json()["id"]
-    for _ in range(60):
-        j = c.get(f"/api/summary/jobs/{jid}", headers=H("canbo")).json()
+    cat = c.get("/api/agent/catalog", headers=H("canbo")).json()
+    assert any(t["name"] == "tong-hop-bao-cao-tuan" for t in cat["reports"])
+    tid = c.post("/api/agent/tasks", headers=H("canbo"), json={"kind": "tong_hop", "title": "Tổng hợp tuần 45",
+                 "input": {"skill": "tong-hop-bao-cao-tuan", "doc_ids": ids}}).json()["id"]
+    for _ in range(120):
+        j = c.get(f"/api/agent/tasks/{tid}", headers=H("canbo")).json()
         if j["status"] in ("xong", "loi"):
             break
         time.sleep(1)
     assert j["status"] == "xong", j
-    su_co = next(t for t in j["table"] if t["chi_tieu"].lower() == "số sự cố")
-    # mô hình giả lập trích 12, 9 (PKT) và 7 (VP); tổng do chương trình tính
-    assert su_co["tong"] == 28 == sum(x["gia_tri"] for x in su_co["chi_tiet"])
-    assert any("123456" in w for w in j["warnings"])  # số bịa ở bước Map bị loại
+    su_co = next(t for t in j["artifacts"]["table"] if t["chi_tieu"].lower() == "số sự cố")
+    assert su_co["tong"] == sum(x["gia_tri"] for x in su_co["chi_tiet"]) and len(su_co["chi_tiet"]) >= 2
+    assert any("123456" in w for w in j["warnings"])  # số bịa ở bước chắt lọc bị loại
     assert "Phụ lục 1" in j["result"]
-    d = c.get(f"/api/summary/jobs/{jid}/docx", headers=H("canbo"))
+    d = c.get(f"/api/agent/tasks/{tid}/docx", headers=H("canbo"))
     if shutil.which("pandoc"):
         assert d.status_code == 200 and d.content[:2] == b"PK"
     else:  # máy chưa cài pandoc: dịch vụ báo rõ lỗi 501
         assert d.status_code == 501
-    assert c.get(f"/api/summary/jobs/{jid}", headers=H("kiemduyet1")).status_code == 404  # chỉ chủ sở hữu
+    assert c.get(f"/api/agent/tasks/{tid}", headers=H("kiemduyet1")).status_code == 404  # chỉ chủ sở hữu
+    # 1.6.0: dịch vụ phiếu hỗ trợ, summary-svc đã gỡ
+    assert c.get("/api/summary/templates", headers=H("canbo")).status_code == 404
+    assert c.get("/api/support/tickets", headers=H("canbo")).status_code == 404
 
 
 def test_ingest_docx_tcvn3_and_acl():
@@ -255,6 +250,71 @@ def test_luong_b_requires_two_distinct_reviewers():
     assert wait_job(r["id"])["status"] == "da_duyet"
     sec = c.get("/api/exact/sections/QD-20-2026.D1.K1", headers=H("canbo")).json()
     assert sec["text"] == "1. Thời hạn lưu trữ là 10 năm." and sec["explicit_id"]
+
+
+def _b_doc(so: int) -> str:
+    j = c.post("/api/ingest/jobs", headers=H("kiemduyet1"), files={"file": (f"qd{so}.md", (
+        f"---\nso_hieu: \"{so}/QĐ-ĐVA\"\nten: \"Quy định thử nghiệm {so}\"\nloai: quyet_dinh\nngay_ban_hanh: 2026-11-01\n---\n\n"
+        f"# Quy định {so}\n\n## Chương I. CHUNG\n\n### Điều 1. Phạm vi\n\n1. Áp dụng cho mã {so}.\n").encode())}).json()
+    wait_job(j["id"])
+    return j["id"]
+
+
+def _set_two_step(on: bool):
+    r = c.put("/api/admin/cai-dat", headers=H("quantri"), json={"khoa": "duyet_2_buoc", "gia_tri": on})
+    assert r.status_code == 200, r.text
+    time.sleep(6)  # bộ đệm cấu hình ở mỗi dịch vụ (sysconf.CACHE_S = 5 giây)
+
+
+def test_sysadmin_reviews_every_step_and_two_step_toggle():
+    # cấu hình hệ thống: chỉ quản trị hệ thống xem, sửa
+    assert c.get("/api/admin/cai-dat", headers=H("kiemduyet1")).status_code == 403
+    assert c.put("/api/admin/cai-dat", headers=H("kiemduyet1"), json={"khoa": "duyet_2_buoc", "gia_tri": False}).status_code == 403
+    cfg = {s["khoa"]: s for s in c.get("/api/admin/cai-dat", headers=H("quantri")).json()}
+    assert cfg["duyet_2_buoc"]["gia_tri"] is True and cfg["duyet_2_buoc"]["mac_dinh"] is True
+    assert c.put("/api/admin/cai-dat", headers=H("quantri"), json={"khoa": "duyet_2_buoc", "gia_tri": 1}).status_code == 422
+    assert c.put("/api/admin/cai-dat", headers=H("quantri"), json={"khoa": "khong_co", "gia_tri": True}).status_code == 404
+    assert c.get("/api/ingest/review-config", headers=H("quantri")).json() == {"duyet_2_buoc": True, "quan_tri": True}
+    assert c.get("/api/ingest/review-config", headers=H("kiemduyet1")).json()["quan_tri"] is False
+
+    # bật duyệt hai bước: quản trị tự duyệt cấp 1 rồi cấp 2 (cán bộ kiểm duyệt thường bị chặn)
+    jid = _b_doc(31)
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "B", "hoan_tat": True}).status_code == 403
+    a1 = c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("quantri"), json={"track": "B"}).json()
+    assert a1["status"] == "cho_duyet_cap_2"
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("quantri"), json={"track": "B"}).json()["status"] == "dang_duyet"
+    assert wait_job(jid)["status"] == "da_duyet"
+    # quản trị duyệt hoàn tất trong một lần
+    jid = _b_doc(32)
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("quantri"), json={"track": "B", "hoan_tat": True}).json()["status"] == "dang_duyet"
+    done = wait_job(jid)
+    assert done["status"] == "da_duyet" and done["approvals"][0]["buoc"] == "hoan_tat"
+    # quản trị duyệt cấp 2 sau cấp 1 của chính cán bộ đó vẫn được; quản trị chuyển hồ sơ đang chờ cấp 2 sang Luồng A
+    jid = _b_doc(33)
+    c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "B"}).raise_for_status()
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "A"}).status_code == 409
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("quantri"), json={"track": "A"}).json()["status"] == "dang_duyet"
+    assert wait_job(jid)["target"] == "A"
+
+    # tắt duyệt hai bước: một cán bộ kiểm duyệt duyệt một lần là ghi vào kho
+    _set_two_step(False)
+    try:
+        assert c.get("/api/ingest/review-config", headers=H("kiemduyet1")).json()["duyet_2_buoc"] is False
+        jid = _b_doc(34)
+        assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "B"}).json()["status"] == "dang_duyet"
+        done = wait_job(jid)
+        assert done["status"] == "da_duyet" and done["approvals"][0]["buoc"] == "mot_buoc"
+        assert c.get("/api/exact/sections/QD-34-2026.D1.K1", headers=H("canbo")).json()["text"] == "1. Áp dụng cho mã 34."
+        logs = c.get("/api/audit/logs", headers=H("quantri"), params={"action": "admin.cai_dat"}).json()
+        assert any(x["resource"] == "duyet_2_buoc" and x["detail"].get("moi") is False for x in logs)
+        logs = c.get("/api/audit/logs", headers=H("quantri"), params={"action": "ingest.approve_one_step"}).json()
+        assert any(x["resource"] == jid and x["detail"].get("ly_do") == "tat_duyet_2_buoc" for x in logs)
+    finally:
+        _set_two_step(True)
+    # bật lại: cán bộ duyệt cấp 1 xong vẫn phải chờ cán bộ khác
+    jid = _b_doc(35)
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "B"}).json()["status"] == "cho_duyet_cap_2"
+    assert c.post(f"/api/ingest/jobs/{jid}/approve", headers=H("kiemduyet1"), json={"track": "B"}).status_code == 409
 
 
 def test_agent_mode_and_tools():

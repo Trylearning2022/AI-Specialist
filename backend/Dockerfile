@@ -25,7 +25,6 @@ COPY backend/tools ./tools
 COPY prompts /app/prompts
 COPY skills /app/skills
 COPY glossary /app/glossary
-COPY support /app/support
 COPY config/users.dev.yaml /app/config/users.dev.yaml
 
 RUN mkdir -p /data /kb && chown -R app:app /data /kb

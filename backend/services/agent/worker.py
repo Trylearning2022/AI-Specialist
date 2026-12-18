@@ -10,11 +10,11 @@ from aicommon.config import get_settings
 from aicommon.db import init_db
 from aicommon.queue import celery_app
 
-from . import analyze, draft, gopy, quality, summarize, synth
+from . import analyze, compare, draft, gopy, quality, summarize, synth
 from .runner import execute
 
 log = logging.getLogger("agent.worker")
-HANDLERS = {"tom_tat": summarize.run, "phan_tich": analyze.run, "soan_thao": draft.run, "gop_y": gopy.run, "tong_hop": synth.run}
+HANDLERS = {"tom_tat": summarize.run, "tom_tat_nhieu": compare.run, "phan_tich": analyze.run, "soan_thao": draft.run, "gop_y": gopy.run, "tong_hop": synth.run}
 _inited = False
 
 

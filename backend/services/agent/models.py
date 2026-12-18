@@ -10,7 +10,7 @@ from aicommon.db import Base, utcnow
 CHO, DANG_CHAY, CHO_XAC_NHAN, XONG, LOI, DA_HUY = "cho", "dang_chay", "cho_xac_nhan", "xong", "loi", "da_huy"
 ACTIVE = (CHO, DANG_CHAY)
 # gop_y: tác vụ bản 1.4.0 – nay "tham gia ý kiến dự thảo" là hình thức của Công văn trong phân hệ soạn thảo
-KINDS = {"tom_tat": "Tóm tắt văn bản", "phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "gop_y": "Soạn văn bản tham mưu",
+KINDS = {"tom_tat": "Tóm tắt văn bản", "tom_tat_nhieu": "Tóm tắt, so sánh nhiều văn bản", "phan_tich": "Phân tích văn bản", "soan_thao": "Soạn văn bản tham mưu", "gop_y": "Soạn văn bản tham mưu",
          "tong_hop": "Tổng hợp báo cáo"}
 
 

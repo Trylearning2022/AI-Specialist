@@ -39,8 +39,6 @@ SERVICES = [  # (tên, module, cổng)
     ("search", "services.search.app:app", 8102),
     ("exact", "services.exact.app:app", 8103),
     ("ingest", "services.ingest.app:app", 8104),
-    ("summary", "services.summary.app:app", 8105),
-    ("support", "services.support.app:app", 8106),
     ("audit", "services.audit.app:app", 8107),
     ("agent", "services.agent.app:app", 8108),
 ]
@@ -132,7 +130,7 @@ def env() -> dict:
         "DOCLING_TIMEOUT": os.getenv("DOCLING_TIMEOUT", "1800"),  # OCR trên CPU laptop chậm
         "DATA_DIR": str(RUN / "data"), "KB_DIR": str(RUN / "kb"),
         "SKILLS_DIR": str(ROOT / "skills"), "PROMPTS_DIR": str(ROOT / "prompts"),
-        "GLOSSARY_FILE": str(ROOT / "glossary" / "thuat-ngu.md"), "SUPPORT_DIR": str(ROOT / "support"),
+        "GLOSSARY_FILE": str(ROOT / "glossary" / "thuat-ngu.md"),
         "DEV_USERS_FILE": str(ROOT / "config" / "users.dev.yaml"),
         "RATE_LIMIT_PER_MIN": "5000", "RATE_LIMIT_CHAT_PER_MIN": "500",
         # Giám định dữ liệu: chế độ giả lập chỉ chạy khi bấm (kiểm thử tất định); mô hình thật: theo lịch
@@ -207,7 +205,7 @@ def start() -> list[subprocess.Popen]:
     log = open(RUN / "logs" / "worker.log", "w", encoding="utf-8")
     pool = ["-P", "solo"] if WIN else ["-c", "2"]  # Windows không hỗ trợ prefork của Celery
     procs.append(subprocess.Popen([sys.executable, "-m", "celery", "-A", "aicommon.queue", "worker", "-Q",
-                                   "ingest,summary", "-n", "main@%h", "--loglevel=WARNING", *pool],
+                                   "ingest", "-n", "main@%h", "--loglevel=WARNING", *pool],
                                   cwd=BACKEND, env=e, stdout=log, stderr=subprocess.STDOUT, creationflags=flags))
     # Tác vụ dài chạy ở tiến trình riêng, 01 luồng: không chặn việc nạp dữ liệu, lần lượt dùng mô hình
     log = open(RUN / "logs" / "agent-worker.log", "w", encoding="utf-8")

@@ -171,10 +171,11 @@ def run(ctx: Ctx):
             done_no = {n["no"] for n in notes}
             ps = st["parts"]
             sys_p = prompt("tom-tat-phan") + (f"\n\nTRỌNG TÂM NGƯỜI DÙNG YÊU CẦU: {yeu_cau}" if yeu_cau else "")
-            for i, p in enumerate(ps):
-                if p["no"] in done_no:
-                    continue
-                h.sub(i + 1, len(ps), f"Đang đọc phần {i + 1}/{len(ps)}: {p['breadcrumb'][:120]}")
+            todo = [p for p in ps if p["no"] not in done_no]
+            order = {p["no"]: i for i, p in enumerate(ps)}
+
+            def read(p):  # luồng phụ: chỉ gọi mô hình, lọc số liệu (không ghi trạng thái)
+                i = order[p["no"]]
                 try:
                     out = ctx.llm_json([{"role": "system", "content": sys_p},
                                         {"role": "user", "content": f"VĂN BẢN: {ten_loai} – {doc.title}\nVỊ TRÍ: {p['breadcrumb']}\n"
@@ -182,16 +183,25 @@ def run(ctx: Ctx):
                                        PART_SCHEMA, task="tom-tat-phan", max_tokens=900)
                 except LLMError as e:
                     ctx.warn(f"Không đọc được phần {i + 1} ({e}); phần này không có trong bản tóm tắt.")
-                    continue
+                    return None
                 have = numbers(p["text"])
                 nd = [str(x).strip() for x in out.get("noi_dung", []) if str(x).strip()]
                 yc = [str(x).strip() for x in out.get("yeu_cau", []) if str(x).strip()]
                 bad = [x for x in nd + yc if numbers(x) - have]
                 if bad:
                     ctx.warn(f"Phần {i + 1}: đã loại {len(bad)} ý có số liệu không có trong văn bản.")
-                notes.append({"no": p["no"], "breadcrumb": p["breadcrumb"],
-                              "noi_dung": [x for x in nd if x not in bad], "yeu_cau": [x for x in yc if x not in bad]})
-                ctx.save_state(notes=notes)  # lưu từng phần: chạy lại tiếp từ phần chưa đọc
+                return {"no": p["no"], "breadcrumb": p["breadcrumb"],
+                        "noi_dung": [x for x in nd if x not in bad], "yeu_cau": [x for x in yc if x not in bad]}
+
+            def done(_i, p, note):  # luồng chính: lưu từng phần – chạy lại tiếp từ phần chưa đọc
+                if note:
+                    notes.append(note)
+                    notes.sort(key=lambda n: order.get(n["no"], 0))
+                    ctx.save_state(notes=notes)
+                h.sub(len(notes), len(ps), f"Đã đọc {len(notes)}/{len(ps)} phần (song song {S.agent_llm_concurrency} phần một lúc)")
+
+            h.sub(len(notes), len(ps), f"Đang đọc {len(todo)} phần…")
+            ctx.llm_map(todo, read, done)
             h.out(f"{len(notes)}/{len(ps)} phần · {sum(len(n['noi_dung']) + len(n['yeu_cau']) for n in notes)} ý")
             ctx.save_state(notes=notes)
 

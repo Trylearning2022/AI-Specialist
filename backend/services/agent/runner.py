@@ -205,6 +205,38 @@ class Ctx:
         self._before_llm()
         return self.llm.chat(messages, model=S.model_main, max_tokens=max_tokens, temperature=temperature, task=task)
 
+    def llm_map(self, items: list, fn, on_done=None, workers: int | None = None) -> list:
+        """Gọi mô hình cho nhiều phần SONG SONG (1.6.0 – tăng tốc). fn(item) chạy ở luồng phụ, tự xử lý lỗi mô hình và trả
+        kết quả (None nếu bỏ qua); on_done(i, item, kq) chạy ở luồng chính khi từng phần xong (lưu trạng thái, tiến trình).
+        Trả danh sách kết quả THEO THỨ TỰ items.
+
+        Máy chủ mô hình (llama.cpp --parallel N) xử lý đồng thời nhiều yêu cầu; trên CPU, mô hình MoE giới hạn bởi băng
+        thông bộ nhớ nên chạy 2–3 yêu cầu cùng lúc cho tổng tốc độ cao hơn rõ rệt so với tuần tự. AGENT_LLM_CONCURRENCY
+        nên nhỏ hơn LLM_MAIN_PARALLEL ít nhất 1 để luôn còn chỗ cho hỏi đáp trực tiếp."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        # luôn chừa ≥ 1 phiên của máy chủ mô hình cho hỏi đáp trực tiếp
+        n = max(1, min(workers or S.agent_llm_concurrency, S.llm_main_parallel - 1))
+        out: list = [None] * len(items)
+        if n == 1 or len(items) <= 1:
+            for i, it in enumerate(items):
+                out[i] = fn(it)
+                if on_done:
+                    on_done(i, it, out[i])
+            return out
+        with ThreadPoolExecutor(max_workers=n, thread_name_prefix="llm") as ex:
+            futs = {ex.submit(fn, it): i for i, it in enumerate(items)}
+            try:
+                for f in as_completed(futs):
+                    i = futs[f]
+                    out[i] = f.result()  # lỗi khác lỗi mô hình (hủy tác vụ…) dừng cả nhóm
+                    if on_done:
+                        on_done(i, items[i], out[i])
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
+        return out
+
     # ------------------------------------------------------------ kết thúc
     def finish(self, result: str, artifacts: dict):
         self._save(status=XONG, result=result, artifacts=artifacts, warnings=self.warnings, progress=100,

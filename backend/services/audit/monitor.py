@@ -175,7 +175,7 @@ def overview(hours: float = 24, user: UserCtx = Depends(require("admin", "review
 @router.get("/health")
 def health(user: UserCtx = Depends(require("admin", "reviewer"))):
     targets = {"gateway": None, "orchestrator": S.orchestrator_url, "search": S.search_url, "exact": S.exact_url,
-               "ingest": S.ingest_url, "summary": S.summary_url, "support": S.support_url, "agent": S.agent_url}
+               "ingest": S.ingest_url, "agent": S.agent_url}
     out = []
     with httpx.Client(timeout=5) as c:
         for name, base in targets.items():

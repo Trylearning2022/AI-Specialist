@@ -23,7 +23,7 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 . scripts/lib-env.sh; load_env .env; no_root
 OLD_APP=$IMG_APP; OLD_PORTAL=$IMG_PORTAL
 NEW_APP=$( (tar xzf "$B/source/ai-local.tar.gz" -O ./.env.example 2>/dev/null || tar xzf "$B/source/ai-local.tar.gz" -O .env.example 2>/dev/null) \
-  | awk -F= '/^IMG_APP=/{print $2}' || true)
+  | awk -F= '/^IMG_APP=/{print $2}' | tr -d '\r"' || true)
 echo "== Nâng cấp: ${OLD_APP##*:} → ${NEW_APP##*:}"
 
 echo "== 1. Kiểm tra gói (chữ ký, mã băm)"
