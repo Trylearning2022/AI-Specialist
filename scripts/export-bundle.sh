@@ -81,13 +81,30 @@ echo "== Gói Python (để xây dựng lại ảnh trong mạng nội bộ khi 
 # dù máy tải chạy WSL, Git Bash hay Linux. (pip download --platform trên Windows vẫn xét điều kiện
 # sys_platform == "win32" theo máy tải → đòi pywin32 bản Linux, không tồn tại.) Không gắn thư mục (-v) để
 # tránh lỗi đổi đường dẫn của Git Bash: requirements vào qua stdin, gói ra qua luồng tar.
+# Mạng chập chờn ("Read timed out" từ files.pythonhosted.org): chờ lâu hơn, pip tự thử lại từng tệp, cả bước thử lại
+# tối đa 5 lần; gói đã tải giữ trong volume Docker "ai-local-pipcache" nên lần thử sau chỉ tải phần còn thiếu.
+# TAI_GOI_PY=0: bỏ qua bước này (wheels/ chỉ cần khi build lại ảnh trong mạng nội bộ; ảnh đã chứa đủ gói).
 PY_IMG=$(awk '/^FROM /{print $2; exit}' backend/Dockerfile | tr -d '\r')
-rm -rf "$OUT/wheels"; mkdir -p "$OUT/wheels"
-docker run --rm -i -e PIP_DISABLE_PIP_VERSION_CHECK=1 --entrypoint sh "$PY_IMG" -c \
-  'cat > /tmp/req.txt && pip download -r /tmp/req.txt -d /tmp/wheels --only-binary=:all: -q >&2 && tar -C /tmp/wheels -cf - .' \
-  < backend/requirements.txt | tar -xf - -C "$OUT/wheels"
-[ -n "$(ls -A "$OUT/wheels")" ] || { echo "LỖI: không tải được gói Python" >&2; exit 1; }
-echo "   $(ls "$OUT/wheels" | wc -l) gói (ảnh $PY_IMG)"
+rm -rf "$OUT/wheels"
+if [ "${TAI_GOI_PY:-1}" = 0 ]; then
+  echo "   Bỏ qua (TAI_GOI_PY=0) – gói chuyển giao không có wheels/"
+else
+  mkdir -p "$OUT/wheels"
+  for i in 1 2 3 4 5; do
+    # MSYS_NO_PATHCONV: Git Bash không đổi "ai-local-pipcache:/root/.cache/pip" thành đường dẫn Windows
+    if MSYS_NO_PATHCONV=1 docker run --rm -i -e PIP_DISABLE_PIP_VERSION_CHECK=1 -v ai-local-pipcache:/root/.cache/pip \
+         --entrypoint sh "$PY_IMG" -c \
+         'cat > /tmp/req.txt && pip download -r /tmp/req.txt -d /tmp/wheels --only-binary=:all: --timeout 120 --retries 10 -q >&2 && tar -C /tmp/wheels -cf - .' \
+         < backend/requirements.txt > "$OUT/wheels.tar" && tar -xf - -C "$OUT/wheels" < "$OUT/wheels.tar"; then
+      rm -f "$OUT/wheels.tar"; break
+    fi
+    rm -f "$OUT/wheels.tar"
+    [ "$i" = 5 ] && { echo "LỖI: không tải được gói Python sau 5 lần thử (mạng?). Chạy lại, hoặc đặt TAI_GOI_PY=0 để bỏ qua" >&2; exit 1; }
+    echo "   Tải gói Python lỗi – thử lại lần $((i + 1)) sau 15 giây (giữ các gói đã tải)…"; sleep 15
+  done
+  [ -n "$(ls -A "$OUT/wheels")" ] || { echo "LỖI: không tải được gói Python" >&2; exit 1; }
+  echo "   $(ls "$OUT/wheels" | wc -l) gói (ảnh $PY_IMG)"
+fi
 
 if [ -n "${UBUNTU_CODENAME:-}" ]; then
   echo "== Bộ cài Docker Engine cho Ubuntu $UBUNTU_CODENAME (máy chủ không Internet)"
@@ -137,7 +154,7 @@ echo "== Manifest, SHA-256, chữ ký"
   echo "ngay_tai: $(date -I)"
   echo "can_bo_tai: ${USER:-}"
   echo "anh_container:"; sed 's/^/  - /' "$OUT/images.lock"
-  echo "so_goi_python: $(ls "$OUT/wheels" | wc -l)"
+  echo "so_goi_python: $(ls "$OUT/wheels" 2>/dev/null | wc -l)"
 } > "$OUT/manifest.yaml"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS ! -name '*.p7s' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 if [ -n "$CERT" ] && [ -n "$KEY" ]; then
